@@ -112,16 +112,23 @@ FIGURE_STEM_PREFIX = "global_coherence_summary_"
 # SHAP-GSD samples its 200 explained flows per class by ground-truth label,
 # regardless of the model's prediction — so a low-recall class's explained
 # set is dominated by attributions of wrong decisions, not the attack
-# signature Source 3 is meant to check consistency against. The manuscript's
-# own Discussion §VI-C5 established recall >= 0.49 as the bar for "the
-# trained model detects this class" and used exactly that cutoff to isolate
-# a clean subset for its own analysis; Source 3 reuses that same,
-# already-precedented threshold rather than inventing a new one. A ">0%"
-# filter is not sufficient: UNSW DoS clears it at ~17% recall while the
-# manuscript's own Discussion attributes its rho = -0.367 (the most negative
+# signature Source 3 is meant to check consistency against. The accompanying
+# article uses recall >= 0.49 as the bar separating detected from undetected
+# classes and used exactly that cutoff to isolate a clean subset for its own
+# analysis; Source 3 reuses that same, already-precedented threshold rather
+# than inventing a new one. A ">0%" filter is not sufficient: UNSW DoS
+# clears it at ~17% recall while the article's own Discussion attributes its rho = -0.367 (the most negative
 # in the benchmark) to this exact contamination mechanism, not a genuine
 # literature mismatch.
 SOURCE3_RECALL_THRESHOLD = 0.49
+
+#: Source-3 cell for a class with no flows in the test split. Checked before
+#: the recall gate: such a class's recall is undefined (reported as 0.0 via
+#: ``zero_division``), not low, and it has no explained flows at all.
+ZERO_SUPPORT_CELL = (
+    "No consistency claim made: this class has no flows in the test split, "
+    "so no flow was explained and its test recall is undefined."
+)
 
 MAPPING_CSV_NAME = "proxy_gt_feature_expectation_mapping.csv"
 STRUCTURAL_EXPECTATION_CSV_NAME = "proxy_gt_structural_expectation_mapping.csv"
@@ -1013,9 +1020,12 @@ def write_source3_cells(
         structural_frame: The structural-coherence frame.
         runs: The resolved dataset runs, for per-class recall lookup — a
             class's explained flows are sampled by ground-truth label
-            regardless of prediction, so a low-recall class's 200 explained
+            regardless of prediction, so a low-recall class's explained
             flows are mostly attributions of wrong decisions. See
-            ``SOURCE3_RECALL_THRESHOLD``.
+            ``SOURCE3_RECALL_THRESHOLD``. A class with no test flows is
+            reported as zero-support before the recall gate is consulted:
+            its recall is undefined (the per-class metrics report 0.0 via
+            ``zero_division``), not genuinely low.
         path: Destination ``.md`` path.
     """
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -1035,12 +1045,14 @@ def write_source3_cells(
         "`Source 3 (SHAP-GSD consistency)` column. This script never opens or "
         "edits that table; paste the cells in by hand.",
         "",
-        f"A class whose test recall is below {SOURCE3_RECALL_THRESHOLD} (the "
-        "manuscript's own Discussion §VI-C5 detection-threshold "
-        "precedent) gets no consistency claim: its 200 explained flows are "
-        "sampled by ground-truth label regardless of prediction, so most of "
-        "them would be attributions of a wrong decision, not the attack "
-        "signature being checked.",
+        f"A class whose test recall is below {SOURCE3_RECALL_THRESHOLD}, the "
+        "detection threshold the accompanying article uses to separate "
+        "detected from undetected classes, gets no consistency claim: its "
+        "explained flows are sampled by ground-truth label regardless of "
+        "prediction, so most of them would be attributions of a wrong "
+        "decision, not the attack signature being checked. A class with no "
+        "flows in the test split gets no claim either, since nothing was "
+        "explained and its recall is undefined.",
         "",
         "| dataset | class_name | Source 3 (SHAP-GSD consistency) |",
         "|---|---|---|",
@@ -1060,12 +1072,17 @@ def write_source3_cells(
     for _, row in structural_frame.iterrows():
         key = (str(row["dataset"]), str(row["class_name"]))
         recall = recall_lookup.get(key)
+        n_flows = int(row["n_flows_aggregated"])
+        if n_flows == 0:
+            cell = ZERO_SUPPORT_CELL
+            lines.append(f"| {row['dataset']} | {row['class_name']} | {cell} |")
+            continue
         if recall is not None and recall < SOURCE3_RECALL_THRESHOLD:
             cell = (
                 f"No consistency claim made: test recall for this class is "
                 f"{recall:.3f}, below the {SOURCE3_RECALL_THRESHOLD} "
-                "detection-threshold (Discussion §VI-C5). Roughly "
-                f"{(1 - recall) * 100:.0f}% of its 200 explained flows are "
+                "detection threshold. Roughly "
+                f"{(1 - recall) * 100:.0f}% of its {n_flows} explained flows are "
                 "attributions of a misclassified instance, which would "
                 "contaminate any rank-correlation or structural claim rather "
                 "than test it."
@@ -1082,12 +1099,7 @@ def write_source3_cells(
             )
         else:
             rho_text = "rank correlation not scored (no usable expectation mapping)"
-        if int(row["n_flows_aggregated"]) == 0:
-            interpretation = (
-                "No explained flows exist for this class, so no consistency "
-                "claim can be made either way."
-            )
-        elif row["three_way_agreement"] == AGREEMENT_FULL:
+        if row["three_way_agreement"] == AGREEMENT_FULL:
             interpretation = (
                 "SHAP-GSD's explanatory subgraph, the literature expectation "
                 "and the Stage-0 measurement all agree."
@@ -1104,8 +1116,8 @@ def write_source3_cells(
             )
         elif row["three_way_agreement"] == AGREEMENT_LITERATURE_MISSING:
             interpretation = (
-                "No literature structural expectation has been authored for "
-                "this class yet, so only the SHAP-GSD and Stage-0 legs are "
+                "No literature structural expectation is authored for "
+                "this class, so only the SHAP-GSD and Stage-0 legs are "
                 "reported."
             )
         else:

@@ -547,6 +547,55 @@ def test_absent_degenerate_feature_field_is_nan_with_note(tmp_path):
     )
 
 
+def test_source3_cells_zero_support_precedes_recall_gate(tmp_path, monkeypatch):
+    """Zero-support classes get the zero-support cell, not the low-recall text.
+
+    A class absent from the test split reports recall 0.0 (``zero_division``),
+    which used to trip the low-recall branch and claim "200 explained flows"
+    that never existed. The low-recall text must carry the real flow count.
+    """
+    from types import SimpleNamespace
+
+    per_class = {
+        "Absent": {"recall": 0.0},    # zero test support
+        "Weak": {"recall": 0.25},     # genuinely low recall, real flows
+        "Strong": {"recall": 0.9},    # passes the gate
+    }
+    monkeypatch.setattr(
+        eval04, "load_eval_metrics", lambda run: SimpleNamespace(per_class=per_class),
+    )
+    base = {
+        "dataset": "toy",
+        "shap_subgraph_topology": eval04.TOPOLOGY_FAN_OUT,
+        "literature_expected_topology": eval04.TOPOLOGY_FAN_OUT,
+        "stage0_measured_topology": eval04.TOPOLOGY_FAN_OUT,
+        "three_way_agreement": eval04.AGREEMENT_FULL,
+    }
+    structural = pd.DataFrame([
+        {**base, "class_name": "Absent", "n_flows_aggregated": 0},
+        {**base, "class_name": "Weak", "n_flows_aggregated": 137},
+        {**base, "class_name": "Strong", "n_flows_aggregated": 200},
+    ])
+    out = tmp_path / "source3.md"
+    eval04.write_source3_cells(
+        pd.DataFrame(), structural, [SimpleNamespace(label="toy")], out,
+    )
+    rows = {
+        line.split("|")[2].strip(): line
+        for line in out.read_text(encoding="utf-8").splitlines()
+        if line.startswith("| toy |")
+    }
+    assert eval04.ZERO_SUPPORT_CELL in rows["Absent"]
+    assert "test recall for this class is" not in rows["Absent"]
+    assert "explained flows are attributions" not in rows["Absent"]
+    assert "test recall for this class is 0.250" in rows["Weak"]
+    assert "of its 137 explained flows" in rows["Weak"]
+    assert "200" not in rows["Weak"]
+    assert "No consistency claim made" not in rows["Strong"]
+    text = out.read_text(encoding="utf-8")
+    assert not re.search(r"Section [IVX]|§|manuscript", text)
+
+
 def test_three_way_agreement_categories_and_precedence():
     """The 3-string -> 1-category function, including the two added values."""
     fan_out, fan_in = eval04.TOPOLOGY_FAN_OUT, eval04.TOPOLOGY_FAN_IN
