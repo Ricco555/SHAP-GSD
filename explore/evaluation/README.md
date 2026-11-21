@@ -128,7 +128,8 @@ never recomputes a number.
   in a fresh clone. Until it exists, `eval04` logs a WARNING naming the path,
   writes the structural half only, and exits 0. `eval04 --source3-locked`
   additionally needs the researcher's explicit non-circularity assertion that
-  proxy-GT sources 1/2/4 are frozen.
+  proxy-GT Sources 1, 2 and 3 (dataset documentation, behavioral literature,
+  structural measurement) are frozen.
 - **C — spec-only, no code:** inter-seed stability (Part I §4.7a) needs 5
   independently-seeded training runs per dataset plus a compute-budget sign-off;
   the Nemenyi post-hoc needs a new dependency (`scikit-posthocs`/`statsmodels`)

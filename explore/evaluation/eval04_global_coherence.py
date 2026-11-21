@@ -22,10 +22,12 @@ never suppresses the other:
       measurement while both disagree with the literature are a reportable
       outcome, not something to collapse into a pass/fail score.
 
-Source 3 (non-circularity gate). ``--source3-locked`` is a researcher
-assertion that the proxy-GT sources 1/2/4 are frozen for the datasets being
-checked. Without it, the two CSVs are still written and a WARNING records that
-no Source-3 artifact was emitted. With it, a markdown fragment of per-class
+The gate (SHAP-GSD consistency check; "Source 3" in the pre-renumbering
+drafts, hence the flag and constant names). ``--source3-locked`` is a
+researcher assertion that proxy-GT Sources 1, 2 and 3 (dataset documentation,
+behavioral literature, structural measurement — "1/2/4" in the old numbering)
+are frozen for the datasets being checked. Without it, the two CSVs are still
+written and a WARNING records that no gate artifact was emitted. With it, a markdown fragment of per-class
 prose cells is written for the owner to paste into the proxy-GT table. This
 script never opens or edits that table: it is hand-authored prose maintained
 outside this repo, and a generated in-place edit of it would not be reversible
@@ -1030,19 +1032,21 @@ def write_source3_cells(
     """
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     lines = [
-        "# Source 3 — SHAP-GSD consistency cells",
+        "# The gate — SHAP-GSD consistency cells",
         "",
         f"Generated {stamp} by `explore/evaluation/eval04_global_coherence.py "
         "--source3-locked`.",
         "",
-        "`--source3-locked` is a **researcher assertion** that proxy-GT sources "
-        "1/2/4 were frozen for these datasets before this run — it is "
+        "`--source3-locked` is a **researcher assertion** that proxy-GT "
+        "Sources 1, 2 and 3 (dataset documentation, behavioral literature, "
+        "structural measurement) were frozen for these datasets before this "
+        "run — it is "
         "deliberately not auto-detectable, and it is recorded here with the "
         "invoking timestamp so a later reader can see who asserted the "
         "non-circularity precondition and when.",
         "",
         "Each cell below is the content of one proxy-GT table row's "
-        "`Source 3 (SHAP-GSD consistency)` column. This script never opens or "
+        "gate (SHAP-GSD consistency) column. This script never opens or "
         "edits that table; paste the cells in by hand.",
         "",
         f"A class whose test recall is below {SOURCE3_RECALL_THRESHOLD}, the "
@@ -1054,7 +1058,7 @@ def write_source3_cells(
         "flows in the test split gets no claim either, since nothing was "
         "explained and its recall is undefined.",
         "",
-        "| dataset | class_name | Source 3 (SHAP-GSD consistency) |",
+        "| dataset | class_name | Gate (SHAP-GSD consistency) |",
         "|---|---|---|",
     ]
     rho_lookup = {
@@ -1221,8 +1225,8 @@ def run(
         write_source3_cells(rank_frame, structural_frame, runs, out_dir / SOURCE3_MD_NAME)
     else:
         log.warning(
-            "Source 3 was NOT emitted: --source3-locked was not passed, so the "
-            "sources-1/2/4-frozen (non-circularity) precondition has not been "
+            "The gate was NOT emitted: --source3-locked was not passed, so the "
+            "Sources-1/2/3-frozen (non-circularity) precondition has not been "
             "asserted for these datasets. The two coherence CSVs above are "
             "unaffected.",
         )
@@ -1270,9 +1274,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--source3-locked", action="store_true",
-        help="Researcher assertion that proxy-GT sources 1/2/4 are frozen for "
-             "these datasets. Only with this flag is the Source-3 consistency "
-             "markdown fragment written.",
+        help="Researcher assertion that proxy-GT Sources 1, 2 and 3 (dataset "
+             "documentation, behavioral literature, structural measurement) "
+             "are frozen for these datasets. Only with this flag is the gate's "
+             "consistency markdown fragment written.",
     )
     parser.add_argument(
         "--fan-threshold", type=float, default=FAN_THRESHOLD,
