@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.model.trainer import compute_selection_scores
+from src.model.trainer import compute_selection_scores, select_minority_indices
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -97,10 +97,45 @@ def test_unsw_stored_curves_replay_unchanged() -> None:
     curves = json.loads(curves_path.read_text())
     num_classes = len(json.loads((run / "label_map.json").read_text()))
     counts = np.bincount(np.load(labels_path, mmap_mode="r"), minlength=num_classes)
-    minority = [i for i, n in enumerate(counts) if n < 5000]
+    minority, untrained = select_minority_indices(counts, 5000)
+    assert untrained == []  # every UNSW class has training flows
     replay = []
     for macro, per_class in zip(curves["val_macro_f1"], curves["val_per_class_f1"]):
         assert len(per_class) == num_classes  # all classes observed every epoch
         replay.append(0.5 * macro + 0.5 * float(np.mean([per_class[i] for i in minority])))
     assert replay == pytest.approx(curves["val_composite_f1"], abs=1e-12)
     assert int(np.argmax(replay)) + 1 == curves["best_epoch"]
+
+
+def test_untrained_classes_are_not_minority() -> None:
+    """0 < n_train < threshold: zero-count classes are excluded and reported."""
+    minority, untrained = select_minority_indices(np.array([10**6, 0, 4999, 5000, 1]), 5000)
+    assert minority == [2, 4]
+    assert untrained == [1]
+
+
+def test_ton_shaped_only_untrained_minority_in_val_falls_back_to_macro() -> None:
+    """ToN-IoT: the only val-present sub-threshold classes (password, xss) have
+    zero training flows, so no minority term exists and composite == macro."""
+    # K=10; train counts as in NF-ToN-IoT-v3 (password=6, xss=9 untrained).
+    counts = np.array([5_000_000, 3000, 2_000_000, 900_000, 700_000, 1200, 0, 900, 50_000, 0])
+    minority, untrained = select_minority_indices(counts, 5000)
+    assert minority == [1, 5, 7] and untrained == [6, 9]
+    y_true = np.array([0] * 6 + [2] * 3 + [6] * 3 + [9] * 2)   # val: Benign, ddos, password, xss
+    y_pred = np.array([0] * 5 + [2] + [2] * 3 + [0] * 3 + [0] * 2)
+    s = compute_selection_scores(y_true, y_pred, 10, minority, 0.5)
+    assert s["minority_present"] == []
+    assert s["composite_f1"] == pytest.approx(s["macro_f1"])  # not 0.5 * macro
+
+
+def test_cicids_shaped_untrained_class_does_not_dilute_minority_term() -> None:
+    """CICIDS2018: Infilteration (0 train) is excluded; Brute-Force Web/XSS count."""
+    counts = np.array([10**7, 3000, 1515, 442, 9000, 0, 9000, 9000, 9000, 9000,
+                       9000, 9000, 0, 0, 9000])  # 12 = Infilteration
+    minority, _ = select_minority_indices(counts, 5000)
+    y_true = np.array([0] * 6 + [2] * 2 + [3] * 2 + [12] * 3)
+    y_pred = np.array([0] * 6 + [2, 0] + [3, 3] + [0] * 3)
+    s = compute_selection_scores(y_true, y_pred, 15, minority, 0.5)
+    assert s["minority_present"] == [2, 3]
+    f1_web, f1_xss = 2 / 3, 1.0
+    assert s["minority_macro_f1"] == pytest.approx((f1_web + f1_xss) / 2)

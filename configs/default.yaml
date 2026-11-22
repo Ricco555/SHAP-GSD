@@ -50,7 +50,7 @@ model:
   # do NOT set it here. Scripts 03_tune.py, 04_train.py, 13_ablations.py
   # load it from the label map after 01_preprocess.py has run.
   early_stopping_metric: "macro_f1"      # "macro_f1" | "minority_macro_f1" | "composite"
-  minority_class_threshold: 5000         # n_train < this → minority class
+  minority_class_threshold: 5000         # 0 < n_train < this → minority class
   composite_minority_weight: 0.5         # α: weight of minority_macro_f1 in composite
   temporal_window_seconds: 60
   # Periodic node-state snapshot cache built by NodeStateManager.build_snapshots

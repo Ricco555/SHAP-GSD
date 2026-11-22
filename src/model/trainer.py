@@ -11,8 +11,9 @@ Key invariants:
 - NodeStateManager receives global node IDs from blocks[0].srcdata[dgl.NID].
 - Early stopping on a configurable metric: "composite" (default), "minority_macro_f1",
   or "macro_f1". Composite = (1-α)×macro_f1 + α×minority_macro_f1 where minority
-  classes are those with n_train < minority_class_threshold that are present in
-  the validation split (see compute_selection_scores for the full convention).
+  classes are those with 0 < n_train < minority_class_threshold that are present
+  in the validation split (see select_minority_indices and
+  compute_selection_scores for the full convention).
 - Class weights from the ORIGINAL unbalanced distribution.
 
 Local vs global EID note:
@@ -51,6 +52,32 @@ logger = logging.getLogger(__name__)
 _TIMING_BUCKETS = ("sampling", "node_state", "gpu_step")
 
 
+def select_minority_indices(
+    train_label_counts: np.ndarray, threshold: int,
+) -> tuple[list[int], list[int]]:
+    """Global class ids of minority classes for the model-selection score.
+
+    A minority class has ``0 < n_train < threshold``. A class with zero
+    training flows is excluded: the model is never trained on it, so its F1
+    is 0 under every configuration and epoch, and counting it would only drag
+    the minority term toward 0 (e.g. ToN-IoT, whose only val-present minority
+    classes are untrained, would score exactly 0.5 × macro_f1 again).
+
+    Args:
+        train_label_counts: Original (unbalanced) per-class training counts,
+            length K, indexed by global class id.
+        threshold: ``model.minority_class_threshold``.
+
+    Returns:
+        ``(minority_indices, untrained_indices)`` — the classes used for the
+        minority term, and the zero-training-count classes excluded from it.
+    """
+    counts = [int(n) for n in np.asarray(train_label_counts).tolist()]
+    minority = [i for i, n in enumerate(counts) if 0 < n < threshold]
+    untrained = [i for i, n in enumerate(counts) if n == 0]
+    return minority, untrained
+
+
 def compute_selection_scores(
     y_true: np.ndarray,
     y_pred: np.ndarray,
@@ -84,8 +111,8 @@ def compute_selection_scores(
         y_true: Validation ground-truth class ids.
         y_pred: Validation predicted class ids.
         num_classes: Total number of classes K (the label-map size).
-        minority_indices: Global class ids of minority classes (training count
-            below the configured threshold).
+        minority_indices: Global class ids of minority classes, as returned by
+            :func:`select_minority_indices` (0 < training count < threshold).
         alpha: Weight of the minority term in the composite.
 
     Returns:
@@ -338,15 +365,19 @@ class Trainer:
         # Identify minority class indices once — stable across epochs.
         minority_indices: list[int] = []
         if train_label_counts is not None and stopping_metric != "macro_f1":
-            minority_indices = [
-                int(i) for i, n in enumerate(train_label_counts)
-                if n < minority_threshold
-            ]
+            minority_indices, untrained = select_minority_indices(
+                train_label_counts, minority_threshold,
+            )
             logger.info(
                 "Early stopping metric: %s  α=%.2f  "
-                "minority classes (n<%d): %s",
+                "minority classes (0<n<%d): %s",
                 stopping_metric, alpha, minority_threshold, minority_indices,
             )
+            if untrained:
+                logger.warning(
+                    "Classes with zero training flows excluded from the "
+                    "minority term (untrainable, F1 fixed at 0): %s", untrained,
+                )
         else:
             logger.info("Early stopping metric: %s", stopping_metric)
 
