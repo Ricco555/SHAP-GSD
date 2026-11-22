@@ -11,7 +11,8 @@ Key invariants:
 - NodeStateManager receives global node IDs from blocks[0].srcdata[dgl.NID].
 - Early stopping on a configurable metric: "composite" (default), "minority_macro_f1",
   or "macro_f1". Composite = (1-α)×macro_f1 + α×minority_macro_f1 where minority
-  classes are those with n_train < minority_class_threshold.
+  classes are those with n_train < minority_class_threshold that are present in
+  the validation split (see compute_selection_scores for the full convention).
 - Class weights from the ORIGINAL unbalanced distribution.
 
 Local vs global EID note:
@@ -48,6 +49,79 @@ logger = logging.getLogger(__name__)
 # arbitrary attribute names) means a typo'd bucket name raises KeyError loudly
 # instead of silently accumulating into a dead attribute.
 _TIMING_BUCKETS = ("sampling", "node_state", "gpu_step")
+
+
+def compute_selection_scores(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    num_classes: int,
+    minority_indices: list[int],
+    alpha: float,
+) -> dict:
+    """Validation scores used for model selection (early stopping and tuning).
+
+    Class-index contract: ``per_class_f1`` always has length ``num_classes``
+    and is indexed by GLOBAL class id, so ``per_class_f1[i]`` is class ``i``'s
+    F1 even when some classes are absent from the validation split. (An
+    unpinned ``f1_score(average=None)`` returns only the classes observed in
+    ``y_true``/``y_pred``, and indexing that list by global id read the wrong
+    classes, or none, on splits missing classes.)
+
+    Conventions, matching ``src/model/evaluator.py``'s test-time metrics:
+
+    - ``macro_f1`` averages over the classes present in ``y_true`` only; a
+      class with no validation support is not evaluable and is excluded,
+      not scored as 0, and a spurious prediction of an absent class does not
+      add a 0 term either.
+    - ``minority_macro_f1`` averages ``per_class_f1`` over the minority
+      classes that are present in ``y_true``. If none is present (or no
+      minority classes were configured), the minority term is undefined and
+      falls back to ``macro_f1``, so the composite reduces to ``macro_f1``
+      instead of being dragged toward 0 by classes it cannot measure.
+    - ``composite_f1 = (1 - alpha) * macro_f1 + alpha * minority_macro_f1``.
+
+    Args:
+        y_true: Validation ground-truth class ids.
+        y_pred: Validation predicted class ids.
+        num_classes: Total number of classes K (the label-map size).
+        minority_indices: Global class ids of minority classes (training count
+            below the configured threshold).
+        alpha: Weight of the minority term in the composite.
+
+    Returns:
+        Dict with ``macro_f1``, ``minority_macro_f1``, ``composite_f1``,
+        ``per_class_f1`` (list of length K), ``labels_present`` and
+        ``minority_present`` (global ids used for the minority term).
+    """
+    y_true = np.asarray(y_true)
+    y_pred = np.asarray(y_pred)
+    labels_present = sorted(int(v) for v in np.unique(y_true))
+    if labels_present:
+        macro_f1 = float(f1_score(
+            y_true, y_pred, labels=labels_present, average="macro", zero_division=0,
+        ))
+        per_class = f1_score(
+            y_true, y_pred, labels=list(range(num_classes)), average=None,
+            zero_division=0,
+        ).tolist()
+    else:
+        macro_f1 = 0.0
+        per_class = [0.0] * num_classes
+    present = set(labels_present)
+    minority_present = [int(i) for i in minority_indices if int(i) in present]
+    if minority_present:
+        minority_macro_f1 = float(np.mean([per_class[i] for i in minority_present]))
+    else:
+        minority_macro_f1 = macro_f1
+    composite_f1 = (1.0 - alpha) * macro_f1 + alpha * minority_macro_f1
+    return {
+        "macro_f1": macro_f1,
+        "minority_macro_f1": minority_macro_f1,
+        "composite_f1": float(composite_f1),
+        "per_class_f1": per_class,
+        "labels_present": labels_present,
+        "minority_present": minority_present,
+    }
 
 
 class _BatchTimer:
@@ -255,6 +329,12 @@ class Trainer:
         minority_threshold = m.get("minority_class_threshold", 5000)
         alpha              = float(m.get("composite_minority_weight", 0.5))
 
+        # Total class count K, for global-id-indexed per-class F1.
+        num_classes = (
+            len(train_label_counts) if train_label_counts is not None
+            else int(m["num_classes"])
+        )
+
         # Identify minority class indices once — stable across epochs.
         minority_indices: list[int] = []
         if train_label_counts is not None and stopping_metric != "macro_f1":
@@ -301,16 +381,27 @@ class Trainer:
                 is_train=True,
             )
 
-            val_loss, val_macro_f1, val_per_class = self._evaluate(criterion)
+            val_loss, y_true_val, y_pred_val = self._evaluate(criterion)
 
-            # Minority and composite metrics
-            if minority_indices:
-                minority_f1s = [val_per_class[i] for i in minority_indices
-                                if i < len(val_per_class)]
-                minority_macro_f1 = float(np.mean(minority_f1s)) if minority_f1s else 0.0
-            else:
-                minority_macro_f1 = val_macro_f1
-            composite_f1 = (1.0 - alpha) * val_macro_f1 + alpha * minority_macro_f1
+            # Macro, minority and composite metrics (global class-id indexing).
+            scores = compute_selection_scores(
+                y_true_val, y_pred_val, num_classes, minority_indices, alpha,
+            )
+            val_macro_f1      = scores["macro_f1"]
+            minority_macro_f1 = scores["minority_macro_f1"]
+            composite_f1      = scores["composite_f1"]
+            val_per_class     = scores["per_class_f1"]
+            if epoch == 1 and minority_indices:
+                absent = sorted(set(minority_indices) - set(scores["minority_present"]))
+                if absent:
+                    logger.warning(
+                        "Minority classes absent from the validation split "
+                        "(excluded from minority_macro_f1): %s; minority term "
+                        "uses %s%s",
+                        absent, scores["minority_present"],
+                        "" if scores["minority_present"]
+                        else " -> none present, falls back to macro_f1",
+                    )
 
             if stopping_metric == "composite":
                 score = composite_f1
@@ -506,8 +597,12 @@ class Trainer:
     def _evaluate(
         self,
         criterion: nn.CrossEntropyLoss,
-    ) -> tuple[float, float, list[float]]:
-        """Evaluate on val split. Returns (val_loss, macro_f1, per_class_f1)."""
+    ) -> tuple[float, np.ndarray, np.ndarray]:
+        """Evaluate on val split. Returns (val_loss, y_true, y_pred).
+
+        Selection scores are computed from these by
+        :func:`compute_selection_scores`, which pins the global class space.
+        """
         self.model.eval()
         total_loss  = 0.0
         n_batches   = 0
@@ -577,7 +672,5 @@ class Trainer:
         val_loss   = total_loss / max(n_batches, 1)
         y_true     = np.array(all_labels)
         y_pred     = np.array(all_preds)
-        macro_f1   = float(f1_score(y_true, y_pred, average="macro", zero_division=0))
-        per_class  = f1_score(y_true, y_pred, average=None, zero_division=0).tolist()
 
-        return val_loss, macro_f1, per_class
+        return val_loss, y_true, y_pred
