@@ -93,3 +93,104 @@ Each file holds:
   `support`.
 
 Macro-F1 averages over all 10 classes. Every class has test support.
+
+## Feature-group SHAP for seeds 91-94
+
+Seeds 91-94 were re-explained with feature-group SHAP (phi_F) only, on the
+same flows as the production run. The temporal-neighbourhood (phi_T) and
+node-novelty (phi_N) granularities were not computed. These outputs are not
+distributed with this repository; they live in the pipeline's untracked run
+directories, `runs/nf_unsw_nb15_v3_s2_seed91/` to `runs/nf_unsw_nb15_v3_s2_seed94/`.
+
+### Checkpoints
+
+The four checkpoints were copied from the cluster run directories of jobs
+1008428-1008431, together with each run's `best_params.json`,
+`tuning/best_params.json` and `evaluation/metrics.json`. Before use, every
+`best_model.pt`, `metrics.json` and `tuning/best_params.json` was checked
+against the sha256 its job manifest recorded. The checkpoint and metrics
+hashes are in the table above; the tuned-parameter file's is
+`88cca6f122ac9e4b1d94810e40166d71d11ab5bcdce7b4914b222c32c9d43cc9`, the same
+for all four seeds. Every `metrics.json` was also checked against the copy in
+this folder. All matched. Nothing was
+retrained.
+
+### Gate: local re-evaluation
+
+Each seed's run directory reuses the production run's preprocessing and
+graph-construction outputs. These are the feature store, graphs, node-state
+snapshots, transformers, label map, split indices and class weights. Only
+`best_model.pt` and its `best_params.json` differ.
+
+Before explaining, each checkpoint was re-evaluated locally with
+`scripts/05_evaluate.py` against these inputs and compared with this folder's
+`seed9x_metrics.json`. The gate required every per-class recall within 0.005
+and macro-F1 within 0.002. All four seeds passed.
+
+| `model_seed` | max \|Δ recall\| (class) | \|Δ macro-F1\| |
+|---|---|---|
+| 91 | 5.7e-4 (DoS) | 4.7e-5 |
+| 92 | 7.8e-5 (Exploits) | 1.9e-5 |
+| 93 | 2.6e-6 (Benign) | 2.4e-6 |
+| 94 | 1.6e-4 (Exploits) | 6.5e-8 |
+
+The differences are not exactly zero. The local evaluation ran on a different
+GPU from the cluster's, and GPU floating-point results are not bit-identical
+across devices. The largest difference, for seed 91 DoS, is 1 test flow out of
+1,752.
+
+### Explanation settings
+
+The script is `scripts/06f_explain_feature_only.py`. It mirrors the production
+Phase 6 run (`scripts/06_explain.py`, default `configs/default.yaml` explainer
+settings), except that it computes phi_F only:
+
+- `n_per_class` 200, so 1,846 flows: 200 for each of 9 classes and all 46
+  Worms test flows.
+- Flow selection uses `explain_stratified` with `reproducibility.coalition_seed`
+  123. Flows are drawn by ground-truth test label, never by model output, so
+  the sample does not depend on the checkpoint.
+- `explainer.feature_nsamples` 2048, KernelSHAP with `l1_reg=False`.
+- Class-conditional background: the production run's cached
+  `artifacts/background_features.npy`, reused rather than recomputed. It was
+  computed from the training split with `reproducibility.background_seed` 456.
+- KernelSHAP's coalition draws use numpy's global random state. That state is
+  never seeded, exactly as in the production Phase 6 run. phi_F values
+  therefore carry KernelSHAP Monte Carlo noise, as the production values do,
+  and are not bit-reproducible.
+
+### Output format
+
+There is one JSON file per flow, with the same keys as the production Phase 6
+output. These fields are filled exactly as in production:
+
+- `edge_id`, `true_label`, `predicted_label`, `predicted_proba`;
+- `feature_group_names`, `feature_group_shap`;
+- `n_degenerate_feature_players`, `degenerate_feature_groups`;
+- `f_baseline_feature`, `f_logit_feature`, `runtime_feature_s`.
+
+These phi_T / phi_N fields are kept as keys but left empty:
+
+- as `[]`: `neighbor_edge_ids`, `neighbor_timestamps`, `neighbor_shap`,
+  `node_ids`, `node_shap`, `subgraph_edge_ids`, `subgraph_shap_weights`;
+- as `null`: `src_novelty_shap`, `dst_novelty_shap`,
+  `n_degenerate_novelty_players`, `n_dummy_novelty_players`,
+  `f_baseline_temporal`, `f_logit_temporal`, `f_baseline_node`,
+  `f_logit_node`, `runtime_temporal_s`, `runtime_node_s`.
+
+`runtime_s` covers subgraph sampling, the forward pass and phi_F only.
+
+Each run also writes `outputs/metrics/feature_only_run.json`. It records the
+checkpoint and background sha256, the settings, the failed-flow count and the
+per-class edge-id comparison against the production run.
+
+### Run checks
+
+All four seeds explained 1,846 of 1,846 flows, with no failed flow. For every
+class, the explained edge-id set equals the production run's set exactly
+(200 per class, 46 for Worms). Every flow's `true_label` and
+`feature_group_names` equal the production values for the same `edge_id`. The
+production run directory was unchanged afterwards: it had the same file
+listing, sizes and modification times, and the same sha256 for every file
+under 2 MiB. Each seed's phi_F pass took about 19 minutes on one local GPU,
+about 0.6 s per flow.
