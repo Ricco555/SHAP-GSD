@@ -21,6 +21,8 @@ datasets/
 # Exception: owner-authored proxy-GT mapping CSVs, hand-written citation
 # tables (not pipeline output/raw data) released as supplementary material
 !/explore/evaluation/data/*.csv
+# Exception: released seed-confirmation supplementary data (small, hand-curated)
+!/explore/evaluation/data/seed_confirmation/*.csv
 
 # instructions and guides
 CLAUDE.md

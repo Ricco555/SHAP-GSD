@@ -194,3 +194,64 @@ production run directory was unchanged afterwards: it had the same file
 listing, sizes and modification times, and the same sha256 for every file
 under 2 MiB. Each seed's phi_F pass took about 19 minutes on one local GPU,
 about 0.6 s per flow.
+
+## Released per-flow phi_F for all seeds: `phi_f_by_seed_unsw_nb15.csv.gz`
+
+The explanation folders of the individual runs are not distributed. This file
+carries the per-flow feature-group SHAP values of every run, so the inter-seed
+Stability statistic, the between-seed ranking agreement and the per-seed rank
+coherence can be rebuilt from a checkout alone. It is written by
+`scripts/seed_phi_f_csv.py`; rebuilding it from the same run
+directories gives byte-identical output.
+
+### Format
+
+Gzip-compressed CSV, 11,076 rows (6 runs × 1,846 flows) and 54 columns:
+
+| Column | Content |
+|---|---|
+| `run` | `seed90`, `seed91` … `seed94`, `seed90_featonly` |
+| `model_seed` | training seed of the checkpoint that was explained (90 for both seed-90 runs) |
+| `class_name` | ground-truth class of the flow |
+| `edge_id` | global edge id of the explained test flow |
+| `true_label`, `predicted_label` | class ids, as in `label_map.json` |
+| 48 feature-group columns | `feature_group_shap` of that flow, one column per group, in the explanation output's `feature_group_names` order |
+
+Values are written with shortest round-trip (`repr`) precision, so they read
+back bit-identically (for example with pandas,
+`pd.read_csv(path, float_precision="round_trip")`). Every run covers the
+same 1,846 flows: the 200-per-class stratified sample (46 for Worms) that is
+drawn by ground-truth label with `coalition_seed` 123 and does not depend on
+the model.
+
+### How each run was produced
+
+| `run` | Checkpoint | Explainer | Code |
+|---|---|---|---|
+| `seed90` | production checkpoint (seed 90) | full Phase 6, `scripts/06_explain.py` (all three granularities; only phi_F is exported) | production run; Phase 6-8 refresh with the degenerate-group guards |
+| `seed91` … `seed94` | checkpoints above (seeds 91-94) | `scripts/06f_explain_feature_only.py` | commit `94f5e07` |
+| `seed90_featonly` | production checkpoint (seed 90) | `scripts/06f_explain_feature_only.py` | commit `94f5e07` (byte-identical file in later commits) |
+
+All runs use `feature_nsamples` 2048, the cached class-conditional background
+from the training split and unseeded KernelSHAP coalition draws, as in
+production.
+
+### The seed-90 control
+
+Seed 90, the production checkpoint, is the outlier among the five seeds on
+global coherence, and it is the only seed explained with the full Phase 6
+script rather than the phi_F-only wrapper. The control re-explains the same
+seed-90 checkpoint with the phi_F-only wrapper on the same flows, to rule out
+the script as the cause. `scripts/seed90_control_compare.py` scores
+both runs through the unchanged global-coherence path (per-class aggregation,
+expected-rank encoding, Benjamini-Hochberg correction within the dataset) and
+writes `seed90_control_comparison.csv`:
+
+- every scored class's rank correlation against the expected feature profile
+  is within 0.005 of production (largest difference 0.0046), and the
+  corrected-p verdict at 0.05 is the same for all eight scored classes;
+- the class-mean |phi_F| rankings agree at Spearman 0.997-1.000 per class, and
+  the median per-flow Pearson correlation is at least 0.9987 in every class.
+
+The two scripts therefore agree up to KernelSHAP sampling noise, and the
+inter-seed differences are not an artefact of the explainer script.
