@@ -112,16 +112,13 @@ SOURCE3_MD_NAME = "source3_consistency_cells.md"
 FIGURE_STEM_PREFIX = "global_coherence_summary_"
 
 # SHAP-GSD samples its 200 explained flows per class by ground-truth label,
-# regardless of the model's prediction — so a low-recall class's explained
-# set is dominated by attributions of wrong decisions, not the attack
-# signature Source 3 is meant to check consistency against. The accompanying
-# article uses recall >= 0.49 as the bar separating detected from undetected
-# classes and used exactly that cutoff to isolate a clean subset for its own
-# analysis; Source 3 reuses that same, already-precedented threshold rather
-# than inventing a new one. A ">0%" filter is not sufficient: UNSW DoS
-# clears it at ~17% recall while the article's own Discussion attributes its rho = -0.367 (the most negative
-# in the benchmark) to this exact contamination mechanism, not a genuine
-# literature mismatch.
+# regardless of the model's prediction, and a score for a class the model
+# does not reliably detect is not taken as a test of SHAP-GSD's account of
+# that attack. The accompanying article uses recall >= 0.49 as the bar
+# separating detected from undetected classes; the gate reuses that same,
+# already-precedented threshold rather than inventing a new one. A ">0%"
+# filter is not sufficient: UNSW DoS clears it at ~17% recall, so most of its
+# explained flows are attributions of misclassified instances.
 SOURCE3_RECALL_THRESHOLD = 0.49
 
 #: Source-3 cell for a class with no flows in the test split. Checked before
@@ -1049,12 +1046,13 @@ def write_source3_cells(
         "gate (SHAP-GSD consistency) column. This script never opens or "
         "edits that table; paste the cells in by hand.",
         "",
-        f"A class whose test recall is below {SOURCE3_RECALL_THRESHOLD}, the "
-        "detection threshold the accompanying article uses to separate "
-        "detected from undetected classes, gets no consistency claim: its "
-        "explained flows are sampled by ground-truth label regardless of "
-        "prediction, so most of them would be attributions of a wrong "
-        "decision, not the attack signature being checked. A class with no "
+        f"A class whose test recall falls below {SOURCE3_RECALL_THRESHOLD}, "
+        "the detection threshold the accompanying article uses to separate "
+        "detected from undetected classes, receives no consistency claim, since "
+        "a score for a class the model does not reliably detect is not "
+        "taken as a test of SHAP-GSD's account of that attack. Its explained "
+        "flows are sampled by ground-truth label regardless of the model's "
+        "prediction. A class with no "
         "flows in the test split gets no claim either, since nothing was "
         "explained and its recall is undefined.",
         "",
@@ -1087,9 +1085,7 @@ def write_source3_cells(
                 f"{recall:.3f}, below the {SOURCE3_RECALL_THRESHOLD} "
                 "detection threshold. Roughly "
                 f"{(1 - recall) * 100:.0f}% of its {n_flows} explained flows are "
-                "attributions of a misclassified instance, which would "
-                "contaminate any rank-correlation or structural claim rather "
-                "than test it."
+                "attributions of a misclassified instance."
             )
             lines.append(f"| {row['dataset']} | {row['class_name']} | {cell} |")
             continue
