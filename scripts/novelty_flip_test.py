@@ -26,6 +26,11 @@ For each checkpoint, three read-only measurements:
    column's max |w| per layer and the median (numpy, mid-point averaged) L2
    norm of the other 14 columns.
 
+A ``*_context.json`` sidecar records the dataset-level facts that decide
+whether dim 1 can be on at test time at all (novelty mode, the window read
+back from the run's saved node states, node first-appearance vs. split
+timestamps, nodes absent from training); see ``novelty_context``.
+
 All checkpoints share ``--config``'s graph, node-state snapshots, feature store
 and explained-flow set; each checkpoint's architecture comes from its own
 artifacts directory (``best_params.json``, ``label_map.json``,
@@ -135,8 +140,45 @@ def _flip_pair(model: EdgeAwareGraphSAGE, blocks: list, feats: torch.Tensor, x_e
         return model(blocks, f0, x_e, src_pos, dst_pos), model(blocks, f1, x_e, src_pos, dst_pos)
 
 
-def prepare_flows(cfg: dict) -> list[dict]:
-    """Real blocks, node states and edge features for every explained flow (shared by all checkpoints)."""
+def novelty_context(cfg: dict, nsm: NodeStateManager, g_test: dgl.DGLGraph, flows: list[dict]) -> dict:
+    """Dataset-level facts that explain how often dim 1 can be on at test time.
+
+    ``window_seconds`` and ``novelty_mode`` are read back from the loaded node
+    states (the values the run's graph build saved), not from the config.
+    Under ``recent_window`` dim 1 is 1 only for a node whose first appearance
+    lies within ``window_seconds`` before the query time; under
+    ``unseen_in_training`` only for a node absent from every training edge.
+    Reads private ``NodeStateManager`` fields (``_histories``,
+    ``_train_node_ids``); read-only.
+    """
+    g_train = dgl.load_graphs(str(Path(cfg["graph"]["dir"]) / "train.bin"))[0][0]
+    ts_train = g_train.edata["timestamp"].numpy()
+    ts_test = g_test.edata["timestamp"].numpy()
+    first_seen = np.array([h.first_seen_ms for h in nsm._histories.values()], dtype=np.int64)
+    train_ids = getattr(nsm, "_train_node_ids", None)
+    src, dst = g_test.edges()
+    test_nodes = np.unique(np.concatenate([src.numpy(), dst.numpy()]))
+    ctx = {
+        "novelty_mode": nsm.novelty_mode,
+        "window_seconds": float(nsm._W_ms) / 1000.0,
+        "n_nodes_with_history": int(len(first_seen)),
+        "n_nodes_first_seen_by_train_end": int((first_seen <= ts_train.max()).sum()),
+        "n_test_graph_nodes": int(len(test_nodes)),
+        "n_test_graph_nodes_not_in_training": (
+            None if train_ids is None else int((~np.isin(test_nodes, train_ids)).sum())),
+        "last_train_flow_ms": int(ts_train.max()),
+        "latest_first_seen_ms": int(first_seen.max()),
+        "first_test_flow_ms": int(ts_test.min()),
+        "hours_latest_first_seen_to_first_test_flow": float((ts_test.min() - first_seen.max()) / 3_600_000.0),
+        "n_explained_flows": len(flows),
+        "n_explained_flows_with_dim1_on_any_input_node": int(sum(f["n_dim1_on_actual"] > 0 for f in flows)),
+    }
+    return ctx
+
+
+def prepare_flows(cfg: dict) -> tuple[list[dict], dict]:
+    """Real blocks, node states and edge features for every explained flow (shared by
+    all checkpoints), plus the dataset-level novelty context."""
     g_test = dgl.load_graphs(str(Path(cfg["graph"]["dir"]) / "test.bin"))[0][0]
     nsm = NodeStateManager.load(Path(cfg["graph"]["node_state_dir"]),
                                 expected_novelty_mode=cfg["model"].get("novelty_mode", "recent_window"))
@@ -169,7 +211,7 @@ def prepare_flows(cfg: dict) -> list[dict]:
                 "n_dim1_on_actual": int((feats[:, NOVELTY_DIM] != 0).sum()),
             })
     logger.info("Prepared %d explained flows", len(flows))
-    return flows
+    return flows, novelty_context(cfg, nsm, g_test, flows)
 
 
 def main() -> None:
@@ -186,7 +228,8 @@ def main() -> None:
     torch.use_deterministic_algorithms(True)
     cfg = load_config(args.config)
     node_in_dim = int(cfg["model"]["node_state_dim"])
-    flows = prepare_flows(cfg)
+    flows, context = prepare_flows(cfg)
+    logger.info("Novelty context: %s", context)
 
     rows, per_flow = [], []
     for spec in args.checkpoint:
@@ -244,7 +287,9 @@ def main() -> None:
     flow_path = out_dir / args.out_name.replace(".csv", "_per_flow.csv.gz")
     with open(flow_path, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz:
         gz.write(pd.DataFrame(per_flow).to_csv(index=False, float_format="%.6g").encode())
-    logger.info("Wrote %s and %s", out_dir / args.out_name, flow_path)
+    ctx_path = out_dir / args.out_name.replace(".csv", "_context.json")
+    ctx_path.write_text(json.dumps(context, indent=2) + "\n")
+    logger.info("Wrote %s, %s and %s", out_dir / args.out_name, flow_path, ctx_path)
 
 
 if __name__ == "__main__":
