@@ -5,7 +5,7 @@ through column 1 of `convs.0.fc_self.weight` and `convs.0.fc_neigh.weight`.
 This folder records, for the five seed checkpoints described in
 `../README.md`, whether flipping that dimension changes the model's logits.
 
-Produced by `scripts/novelty_flip_test.py` at commit `c552d99`, with:
+Produced by `scripts/novelty_flip_test.py` at commit `feb2fb6`, with:
 
 ```
 python scripts/novelty_flip_test.py --config configs/experiment_nf_unsw_nb15_v3.yaml \
@@ -67,7 +67,33 @@ input node and one with it set to 1. Nothing else in the input changes.
   - the number of input nodes;
   - `n_dim1_on_actual`, the number of input nodes whose real state has
     dimension 1 set. It is 0 for every flow, so the flip to 1 is
-    counterfactual throughout.
+    counterfactual throughout (see "Why the flag is never on" below).
+- `novelty_flip_by_seed_context.json`: dataset-level facts, shared by all five
+  checkpoints, that decide whether dimension 1 can be on at test time. The
+  novelty mode and window are read back from the run's saved node states, not
+  from the config.
+
+## Why the flag is never on
+
+NF-UNSW-NB15-v3 uses `novelty_mode: recent_window`: dimension 1 is 1 only for
+a node whose first appearance lies within the window (60 s) before the query
+time. From `novelty_flip_by_seed_context.json`:
+
+- The capture has 44 IP-address nodes, and all 44 first appear during the
+  training period. None of the 42 nodes in the test graph is absent from
+  training.
+- The latest first appearance of any node is 7.8 hours before the first test
+  flow.
+
+At every test-flow timestamp, each node's first appearance is therefore far
+outside the 60 s window, and dimension 1 is 0 on every input node of all
+1,846 explained flows. The flag fires only during training, in the first
+minute after each node appears.
+
+Under `novelty_mode: unseen_in_training` (NF-ToN-IoT-v3 and
+NF-CSE-CIC-IDS2018-v3), dimension 1 instead marks nodes absent from every
+training edge. It is 0 throughout training and can be 1 at test time; the
+same context file reports how many test-graph nodes that applies to.
 
 ## Results
 

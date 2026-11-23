@@ -1,0 +1,14 @@
+{
+  "novelty_mode": "recent_window",
+  "window_seconds": 60.0,
+  "n_nodes_with_history": 44,
+  "n_nodes_first_seen_by_train_end": 44,
+  "n_test_graph_nodes": 42,
+  "n_test_graph_nodes_not_in_training": 0,
+  "last_train_flow_ms": 1424233343718,
+  "latest_first_seen_ms": 1424219657200,
+  "first_test_flow_ms": 1424247793059,
+  "hours_latest_first_seen_to_first_test_flow": 7.815516388888889,
+  "n_explained_flows": 1846,
+  "n_explained_flows_with_dim1_on_any_input_node": 0
+}
