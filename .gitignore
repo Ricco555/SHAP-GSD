@@ -23,6 +23,7 @@ datasets/
 !/explore/evaluation/data/*.csv
 # Exception: released seed-confirmation supplementary data (small, hand-curated)
 !/explore/evaluation/data/seed_confirmation/*.csv
+!/explore/evaluation/data/seed_confirmation/novelty_flip/*.csv
 
 # instructions and guides
 CLAUDE.md
