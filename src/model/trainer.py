@@ -34,6 +34,7 @@ from typing import Callable, Iterator
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from sklearn.metrics import f1_score
 from torch.utils.data import DataLoader, TensorDataset
 
@@ -149,6 +150,46 @@ def compute_selection_scores(
         "labels_present": labels_present,
         "minority_present": minority_present,
     }
+
+
+def _weighted_ce_sums(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    weight: torch.Tensor | None,
+) -> tuple[float, float]:
+    """Return ``(sum_i w[y_i]*l_i, sum_i w[y_i])`` for one batch.
+
+    ``weight`` is the criterion's own class-weight tensor (``None`` means
+    unit weights).  Sums are returned as Python floats (float64) so
+    accumulating them across batches is independent of the batch split.
+    A batch whose labels all have zero weight contributes ``(0.0, 0.0)``
+    instead of the ``0/0 = NaN`` that ``reduction="mean"`` produces.
+    """
+    per_sample = F.cross_entropy(logits, labels, weight=weight, reduction="none")
+    num = float(per_sample.double().sum().item())
+    if weight is None:
+        den = float(labels.numel())
+    else:
+        den = float(weight[labels].double().sum().item())
+    return num, den
+
+
+def _epoch_weighted_loss(num: float, den: float) -> float:
+    """Epoch weighted CE ``num / den``; NaN (with a warning) if ``den == 0``.
+
+    ``den == 0`` means every validation label belongs to a class with zero
+    class weight, so the weighted loss is undefined.  NaN is returned
+    rather than ``0.0`` (which would read as a perfect model).  Division is
+    never executed when ``den == 0``; no epsilon.
+    """
+    if den > 0.0:
+        return num / den
+    logger.warning(
+        "Validation loss undefined: the validation split has zero total "
+        "class weight (every validation label belongs to a class with no "
+        "training support); reporting val_loss=NaN."
+    )
+    return float("nan")
 
 
 class _BatchTimer:
@@ -631,11 +672,16 @@ class Trainer:
     ) -> tuple[float, np.ndarray, np.ndarray]:
         """Evaluate on val split. Returns (val_loss, y_true, y_pred).
 
+        ``val_loss`` is the epoch-level class-weighted CE
+        ``sum(w[y]*l)/sum(w[y])`` over the whole val split (NaN if the total
+        weight is 0).
+
         Selection scores are computed from these by
         :func:`compute_selection_scores`, which pins the global class space.
         """
         self.model.eval()
-        total_loss  = 0.0
+        loss_num    = 0.0
+        loss_den    = 0.0
         n_batches   = 0
         all_preds:  list[int] = []
         all_labels: list[int] = []
@@ -690,17 +736,18 @@ class Trainer:
                         logits = self.model(
                             blocks, node_feats, edge_feats, src_pos, dst_pos
                         )
-                        loss = criterion(logits, labels)
 
-                    total_loss += float(loss.item())
-                    n_batches  += 1
+                    b_num, b_den = _weighted_ce_sums(logits, labels, criterion.weight)
+                    loss_num  += b_num
+                    loss_den  += b_den
+                    n_batches += 1
 
                     all_preds.extend(logits.argmax(dim=1).cpu().numpy().tolist())
                     all_labels.extend(labels_np.tolist())
 
         timer.log_summary("val", n_batches)
 
-        val_loss   = total_loss / max(n_batches, 1)
+        val_loss   = _epoch_weighted_loss(loss_num, loss_den)
         y_true     = np.array(all_labels)
         y_pred     = np.array(all_preds)
 
