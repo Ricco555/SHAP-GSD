@@ -591,9 +591,12 @@ def test_source3_cells_zero_support_precedes_recall_gate(tmp_path, monkeypatch):
     assert "test recall for this class is 0.250" in rows["Weak"]
     assert "of its 137 explained flows" in rows["Weak"]
     assert "200" not in rows["Weak"]
+    assert rows["Weak"].rstrip(" |").endswith("are attributions of a misclassified instance.")
     assert "No consistency claim made" not in rows["Strong"]
     text = out.read_text(encoding="utf-8")
     assert not re.search(r"Section [IVX]|§|manuscript", text)
+    assert "contaminat" not in text
+    assert "is not taken as a test of SHAP-GSD's account of that attack" in text
 
 
 def test_three_way_agreement_categories_and_precedence():
