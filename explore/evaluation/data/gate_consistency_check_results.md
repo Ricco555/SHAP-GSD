@@ -7,7 +7,7 @@ A class whose test recall falls below 0.49, the detection threshold the accompan
 | Dataset | Class | Consistency check |
 |---|---|---|
 | bot_iot | Benign | rank correlation not scored (no usable expectation mapping); structural: SHAP-GSD `fan_out` vs. literature `not_supplied` vs. Stage-0 `indeterminate` (`literature_not_supplied`). No literature structural expectation is authored for this class, so only the SHAP-GSD and Stage-0 legs are reported. |
-| bot_iot | DDoS | rank correlation vs. expected feature profile rho = 0.091 (corrected p = 0.937, mapping confidence high); structural: SHAP-GSD `other` vs. literature `fan_in` vs. Stage-0 `other` (`shap_stage0_only`). SHAP-GSD agrees with the capture's own measured topology while both diverge from the literature expectation. |
+| bot_iot | DDoS | rank correlation vs. expected feature profile rho = 0.099 (corrected p = 0.539, mapping confidence high); structural: SHAP-GSD `other` vs. literature `fan_in` vs. Stage-0 `other` (`shap_stage0_only`). SHAP-GSD agrees with the capture's own measured topology while both diverge from the literature expectation. |
 | bot_iot | DoS | No consistency claim made: this class has no flows in the test split, so no flow was explained and its test recall is undefined. |
 | bot_iot | Reconnaissance | No consistency claim made: this class has no flows in the test split, so no flow was explained and its test recall is undefined. |
 | bot_iot | Theft | No consistency claim made: test recall for this class is 0.000, below the 0.49 detection threshold. Roughly 100% of its 200 explained flows are attributions of a misclassified instance. |
