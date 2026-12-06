@@ -599,6 +599,70 @@ def test_source3_cells_zero_support_precedes_recall_gate(tmp_path, monkeypatch):
     assert "is not taken as a test of SHAP-GSD's account of that attack" in text
 
 
+def test_source3_cells_sentence_matches_every_verdict(tmp_path, monkeypatch):
+    """Each three_way_agreement value gets the sentence that states its outcome.
+
+    shap_literature_only and stage0_literature_only used to fall through to
+    "The three legs disagree", contradicting their own verdict.
+    """
+    from types import SimpleNamespace
+
+    fan_out, fan_in = eval04.TOPOLOGY_FAN_OUT, eval04.TOPOLOGY_FAN_IN
+    other = eval04.TOPOLOGY_OTHER
+    cases = {  # class -> (shap, literature, stage0, expected sentence)
+        "Full": (fan_out, fan_out, fan_out,
+                 "the literature expectation and the Stage-0 measurement all agree."),
+        "ShapStage0": (other, fan_in, other,
+                       "SHAP-GSD agrees with the capture's own measured topology "
+                       "while both diverge from the literature expectation."),
+        "ShapLit": (fan_out, fan_out, other,
+                    "SHAP-GSD agrees with the literature expectation while both "
+                    "diverge from the capture's own measured topology."),
+        "Stage0Lit": (other, fan_in, fan_in,
+                      "The literature expectation and the capture's own measured "
+                      "topology agree while SHAP-GSD diverges from both."),
+        "None": (fan_out, fan_in, other, "The three legs disagree;"),
+        "Stage0Indet": (fan_out, fan_out, eval04.TOPOLOGY_INDETERMINATE,
+                        "The Stage-0 measurement cannot discriminate this class"),
+        "LitMissing": (fan_out, eval04.LITERATURE_NOT_SUPPLIED, fan_out,
+                       "No literature structural expectation is authored"),
+    }
+    per_class = {name: {"recall": 0.9} for name in cases}
+    monkeypatch.setattr(
+        eval04, "load_eval_metrics", lambda run: SimpleNamespace(per_class=per_class),
+    )
+    structural = pd.DataFrame([
+        {
+            "dataset": "toy", "class_name": name, "n_flows_aggregated": 200,
+            "shap_subgraph_topology": shap,
+            "literature_expected_topology": lit,
+            "stage0_measured_topology": stage0,
+            "three_way_agreement": eval04.three_way_agreement(shap, lit, stage0),
+        }
+        for name, (shap, lit, stage0, _) in cases.items()
+    ])
+    assert len(set(structural["three_way_agreement"])) == 7
+    out = tmp_path / "source3.md"
+    eval04.write_source3_cells(
+        pd.DataFrame(), structural, [SimpleNamespace(label="toy")], out,
+    )
+    rows = {
+        line.split("|")[2].strip(): line
+        for line in out.read_text(encoding="utf-8").splitlines()
+        if line.startswith("| toy |")
+    }
+    for name, (*_, sentence) in cases.items():
+        assert sentence in rows[name], name
+        if name != "None":
+            assert "The three legs disagree" not in rows[name], name
+
+    bad = structural.iloc[[0]].assign(three_way_agreement="bogus")
+    with pytest.raises(ValueError, match="unknown three_way_agreement"):
+        eval04.write_source3_cells(
+            pd.DataFrame(), bad, [SimpleNamespace(label="toy")], tmp_path / "x.md",
+        )
+
+
 def test_three_way_agreement_categories_and_precedence():
     """The 3-string -> 1-category function, including the two added values."""
     fan_out, fan_in = eval04.TOPOLOGY_FAN_OUT, eval04.TOPOLOGY_FAN_IN
