@@ -1109,6 +1109,16 @@ def write_source3_cells(
                 "SHAP-GSD agrees with the capture's own measured topology "
                 "while both diverge from the literature expectation."
             )
+        elif row["three_way_agreement"] == AGREEMENT_SHAP_LIT:
+            interpretation = (
+                "SHAP-GSD agrees with the literature expectation "
+                "while both diverge from the capture's own measured topology."
+            )
+        elif row["three_way_agreement"] == AGREEMENT_STAGE0_LIT:
+            interpretation = (
+                "The literature expectation and the capture's own measured "
+                "topology agree while SHAP-GSD diverges from both."
+            )
         elif row["three_way_agreement"] == AGREEMENT_STAGE0_INDETERMINATE:
             interpretation = (
                 "The Stage-0 measurement cannot discriminate this class, so "
@@ -1120,10 +1130,15 @@ def write_source3_cells(
                 "this class, so only the SHAP-GSD and Stage-0 legs are "
                 "reported."
             )
-        else:
+        elif row["three_way_agreement"] == AGREEMENT_NONE:
             interpretation = (
                 "The three legs disagree; see "
                 "`global_coherence_structural.csv` for each leg's evidence."
+            )
+        else:
+            raise ValueError(
+                f"unknown three_way_agreement {row['three_way_agreement']!r} "
+                f"for {row['dataset']}/{row['class_name']}"
             )
         cell = (
             f"{rho_text}; structural: SHAP-GSD `{row['shap_subgraph_topology']}` "
