@@ -196,6 +196,8 @@ class DatasetRun:
             ``--config NAME=PATH`` was used; otherwise ``None``.
         cfg: The merged ``load_config()`` result when ``config_path`` is set;
             otherwise ``None``.
+        pinned: ``True`` when the run directory was named explicitly via
+            ``--run-dir`` or ``--config`` rather than resolved by completeness.
     """
 
     name: str
@@ -211,6 +213,7 @@ class DatasetRun:
     # used to reach it, so excluding them is also semantically right.
     config_path: Path | None = field(default=None, compare=False)
     cfg: dict | None = field(default=None, compare=False)
+    pinned: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -523,6 +526,7 @@ def _dataset_run_from_dir(
         variant_suffix=variant,
         config_path=config_path,
         cfg=cfg,
+        pinned=True,
     )
 
 

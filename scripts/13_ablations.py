@@ -366,7 +366,7 @@ def main() -> None:
     abl_dir.mkdir(parents=True, exist_ok=True)
 
     lines = [
-        "Model Ablation Comparison — SHAP-GSD / NF-UNSW-NB15-v3",
+        f"Model Ablation Comparison — SHAP-GSD / {Path(cfg['data']['csv_path']).stem}",
         "=" * 72,
         f"  {'variant':<35}  {'macro_f1':>9}  {'weighted_f1':>12}  {'Δmacro_f1':>10}",
         "-" * 72,

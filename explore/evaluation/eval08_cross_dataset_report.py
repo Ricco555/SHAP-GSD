@@ -459,10 +459,15 @@ def build_report(runs: list[DatasetRun], out_dir: Path) -> str:
     # --- provenance --------------------------------------------------------
     lines += ["## Provenance", "", f"- repo commit: `{_git_head()}`"]
     for run in runs:
+        if run.config_path:
+            how = str(run.config_path)
+        elif run.pinned:
+            how = "(pinned via --run-dir, no config)"
+        else:
+            how = "(resolved by completeness, no config)"
         lines.append(
             f"- **{run.label}** (`--dataset {run.name}`): `{run.run_dir}`, "
-            f"variant_suffix `{run.variant_suffix or '(none)'}`, config "
-            f"`{run.config_path or '(resolved by completeness, no config)'}`"
+            f"variant_suffix `{run.variant_suffix or '(none)'}`, config `{how}`"
         )
     lines.append("")
     lines.append("Input file mtimes:")
