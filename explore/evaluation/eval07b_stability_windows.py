@@ -321,11 +321,31 @@ def compute_stability_temporal_windows(
 # --- figure ---------------------------------------------------------------
 
 LABEL_FS = 9           # explore/AGENT.md §6 style constant
-_SHAP_GSD = "#2a9d8f"  # teal  — the intra-run sub-dimension
-_GNN_EXP = "#e9c46a"   # amber — the across-window sub-dimension
+_SHAP_GSD = "#2a9d8f"  # teal  — the intra-run sub-axis
+_GNN_EXP = "#e9c46a"   # amber — the across-window sub-axis
 _GRAY = "#888888"      # the not-available inter-seed gap
 # _PRESENCE/_ABSENCE intentionally not used: this figure encodes dispersion
 # magnitudes, not the sign of an attribution (specs/47 §4).
+
+
+def plotted_classes(windows: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """Split a dataset's classes into those drawn in the figure and those omitted.
+
+    A class with no explained flows (its single placeholder row has
+    ``n_flows_total == 0``) has nothing to draw: it is omitted from the figure
+    but kept in the CSV, and named in the figure's reasoning file.
+
+    Args:
+        windows: That dataset's across-window rows.
+
+    Returns:
+        ``(plotted, omitted)``, each in first-appearance order.
+    """
+    order = list(dict.fromkeys(windows["class_name"]))
+    has_flows = set(windows.loc[windows["n_flows_total"] > 0, "class_name"])
+    plotted = [c for c in order if c in has_flows]
+    omitted = [c for c in order if c not in has_flows]
+    return plotted, omitted
 
 
 def write_stability_figure(
@@ -336,7 +356,7 @@ def write_stability_figure(
     n_windows: int,
     mode: str,
 ) -> None:
-    """Write one dataset's three-sub-dimension stability comparison trio.
+    """Write one dataset's three-sub-axis stability comparison trio.
 
     Args:
         dataset_label: The dataset's display label.
@@ -351,7 +371,7 @@ def write_stability_figure(
         windows[windows["feature_group"] != ""]
         .groupby("class_name")["std_across_windows"].mean()
     )
-    classes = list(dict.fromkeys(windows["class_name"]))
+    classes, omitted = plotted_classes(windows)
     across = [float(per_class.get(c, float("nan"))) for c in classes]
     intra = [float(intra_run.get(c, float("nan"))) for c in classes]
 
@@ -370,7 +390,7 @@ def write_stability_figure(
     ax.set_xticklabels(classes, rotation=45, ha="right", fontsize=LABEL_FS)
     ax.set_ylabel("std of phi_F attribution", fontsize=LABEL_FS)
     ax.legend(fontsize=LABEL_FS - 1, frameon=False)
-    ax.set_title(f"{dataset_label} — stability sub-dimensions", fontsize=LABEL_FS + 1)
+    ax.set_title(f"{dataset_label} — stability sub-axes", fontsize=LABEL_FS + 1)
     fig.savefig(out_dir / f"{stem}.pdf", bbox_inches="tight", dpi=300)
     fig.savefig(out_dir / f"{stem}.png", bbox_inches="tight", dpi=150)
     plt.close(fig)
@@ -378,6 +398,8 @@ def write_stability_figure(
     scored = [v for v in across if np.isfinite(v)]
     findings = [
         f"  Classes plotted: {len(classes)}.",
+        f"  Classes omitted, no explained flows: {len(omitted)}"
+        + (f" ({', '.join(omitted)})." if omitted else "."),
         f"  Window mode: {mode}, {n_windows} windows.",
         f"  Classes with an across-window statistic: {len(scored)}.",
     ]
@@ -402,8 +424,8 @@ def write_stability_figure(
 
 WHAT THE FIGURE SHOWS
 ---------------------
-One group of bars per class of {dataset_label}, showing the three stability
-sub-dimensions side by side. The first bar is intra-run dispersion — how much
+One group of bars per class of {dataset_label} with at least one explained
+flow, showing the three stability sub-axes side by side. The first bar is intra-run dispersion — how much
 an attribution moves under repeated coalition sampling within a single run.
 The second is intentionally empty and hatched: inter-seed dispersion cannot be
 computed from the artifacts that exist, and drawing the gap keeps its absence
@@ -429,7 +451,7 @@ presenting a two-part result as if it were the whole claim.
 
 SUGGESTED FIGURE CAPTION
 ------------------------
-Stability sub-dimensions for {dataset_label}: intra-run dispersion under
+Stability sub-axes for {dataset_label}: intra-run dispersion under
 coalition sampling, inter-seed dispersion (not available), and dispersion
 across {n_windows} chronological sub-windows of the explained flows
 ({mode} boundaries). The across-window bar compares attributions for different
