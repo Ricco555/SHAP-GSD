@@ -1377,6 +1377,30 @@ def test_empty_temporal_window_is_reported_not_dropped(tmp_path):
         eval07b.window_boundaries(np.asarray([1.0, 2.0, 3.0]), 2, "sliding")
 
 
+def test_stability_figure_omits_classes_without_explained_flows(tmp_path):
+    runs_root, out_dir, run = _full_run(tmp_path)
+    frame = eval07b.compute_stability_temporal_windows(
+        [run], n_windows=2, mode=eval07b.WINDOW_MODE_EQUAL_COUNT,
+    )
+    # The CSV keeps the zero-flow class; only the figure drops it.
+    assert "Ghost" in set(frame["class_name"])
+    plotted, omitted = eval07b.plotted_classes(frame)
+    assert plotted == ["Benign", "Probe"]
+    assert omitted == ["Ghost"]
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    eval07b.write_stability_figure(
+        run.label, frame, {"Benign": 0.01, "Probe": 0.02}, out_dir, 2,
+        eval07b.WINDOW_MODE_EQUAL_COUNT,
+    )
+    stem = f"{eval07b.FIGURE_STEM_PREFIX}{run.label}"
+    reasoning = (out_dir / f"{stem}.txt").read_text()
+    assert "Classes plotted: 2." in reasoning
+    assert "Classes omitted, no explained flows: 1 (Ghost)." in reasoning
+    assert "sub-dimension" not in reasoning
+    assert (out_dir / f"{stem}.pdf").exists()
+
+
 # ---------------------------------------------------------------------------
 # eval08 — cross-dataset report guards
 # ---------------------------------------------------------------------------
