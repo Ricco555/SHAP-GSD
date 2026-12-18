@@ -886,23 +886,20 @@ def write_dataset_figure(
     # Explicit, so the first and last rows are not flush against the axes
     # frame when no bar artist is present to give matplotlib a y-extent.
     ax.set_ylim(len(classes) - 0.4, -0.6)
-    # Suppress the two categories that never carry a real three-way finding:
-    # AGREEMENT_LITERATURE_MISSING means no literature leg was ever supplied
-    # for this class (no comparison was possible), and AGREEMENT_NONE mostly
-    # fires trivially when SHAP-GSD's own leg is "indeterminate" for lack of
-    # explained flows, not from a genuine three-leg disagreement. Printing
-    # either at the row's right edge reads as a finding when it is really an
-    # absence of one; the remaining categories (full, stage0_indeterminate,
-    # shap_stage0_only, shap_literature_only, stage0_literature_only) all
-    # reflect an actual comparison outcome and stay labelled — EXCEPT that
-    # stage0_indeterminate and stage0_literature_only can also fire when
-    # SHAP-GSD's own leg is "indeterminate" (zero explained flows): in that
-    # case the label is purely a literature-vs-Stage-0 comparison that never
-    # involved SHAP-GSD at all, and printing it next to a "not scored" bar
-    # reads as an explainer finding that does not exist. Suppress any label
-    # whenever SHAP-GSD's own topology is indeterminate, regardless of which
-    # category the comparison landed in.
-    _SUPPRESSED_AGREEMENT_LABELS = {AGREEMENT_LITERATURE_MISSING, AGREEMENT_NONE}
+    # A label is shown whenever SHAP-GSD's own leg is determinate and a
+    # literature topology exists. Two rules hide the rest:
+    # 1. AGREEMENT_LITERATURE_MISSING means no literature leg was ever
+    #    supplied for this class, so no comparison was possible; printing it
+    #    at the row's right edge reads as a finding when it is an absence of
+    #    one.
+    # 2. Any category is hidden when SHAP-GSD's own topology is
+    #    "indeterminate" (zero explained flows). There the label is purely a
+    #    literature-vs-Stage-0 comparison that never involved SHAP-GSD (or, for
+    #    "none", fires trivially from the missing leg), and printing it next to
+    #    a "not scored" bar reads as an explainer finding that does not exist.
+    # "none" with a determinate SHAP-GSD leg is a genuine three-way
+    # disagreement and stays labelled, like every other comparison outcome.
+    _SUPPRESSED_AGREEMENT_LABELS = {AGREEMENT_LITERATURE_MISSING}
     for y, (_, row) in zip(y_positions, structural_rows.iterrows()):
         agreement = str(row["three_way_agreement"])
         if agreement in _SUPPRESSED_AGREEMENT_LABELS:
@@ -951,13 +948,15 @@ words rather than a bar, so that a missing score can be neither overlooked nor
 mistaken for a zero (or a perfect) one. A grey label at the right of a row, when
 present, is that class's three-way structural-agreement category, comparing
 SHAP-GSD's own explanatory subgraph topology, the literature expectation, and
-the Stage-0 measured topology. The label is omitted for the two categories
-that never carry a real three-way finding: "literature_not_supplied" (no
-literature expectation exists for this class, so no comparison was possible)
-and "none" (which mostly fires trivially when SHAP-GSD's own leg is
-"indeterminate" from zero explained flows, not from a genuine three-way
-disagreement). A row with no label at its right means one of those two, not
-that the comparison was skipped.
+the Stage-0 measured topology. A label is shown whenever SHAP-GSD's own leg is
+determinate and a literature topology exists. It is omitted in two cases:
+the category is "literature_not_supplied" (no literature expectation exists
+for this class, so no comparison was possible), or SHAP-GSD's own topology is
+"indeterminate" because the class has zero explained flows (any category
+there compares only the literature with Stage-0, or is "none" only because
+SHAP-GSD's leg is missing). A "none" label on a row with a determinate
+SHAP-GSD leg is a genuine three-way disagreement. A row with no label at its
+right means one of the two omitted cases, not that the comparison was skipped.
 
 KEY FINDINGS
 ------------

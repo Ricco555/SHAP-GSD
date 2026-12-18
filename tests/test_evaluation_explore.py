@@ -702,6 +702,43 @@ def test_three_way_agreement_categories_and_precedence():
     }) == 7
 
 
+def test_coherence_figure_labels_none_only_with_determinate_shap_leg(
+    tmp_path, monkeypatch,
+):
+    structural = pd.DataFrame([
+        # Genuine three-way disagreement: labelled.
+        {"class_name": "Real", "shap_subgraph_topology": "fan_out",
+         "three_way_agreement": eval04.AGREEMENT_NONE},
+        # "none" only because SHAP-GSD has no explained flows: hidden.
+        {"class_name": "Empty", "shap_subgraph_topology": eval04.TOPOLOGY_INDETERMINATE,
+         "three_way_agreement": eval04.AGREEMENT_NONE},
+        # Literature-vs-Stage-0 only, SHAP-GSD indeterminate: hidden.
+        {"class_name": "LitStage0", "shap_subgraph_topology": eval04.TOPOLOGY_INDETERMINATE,
+         "three_way_agreement": eval04.AGREEMENT_STAGE0_LIT},
+        # No literature leg: hidden.
+        {"class_name": "NoLit", "shap_subgraph_topology": "fan_in",
+         "three_way_agreement": eval04.AGREEMENT_LITERATURE_MISSING},
+        {"class_name": "Match", "shap_subgraph_topology": "fan_in",
+         "three_way_agreement": eval04.AGREEMENT_FULL},
+    ])
+    rank = pd.DataFrame(columns=list(eval04.RANK_CSV_COLUMNS))
+    figures = []
+    monkeypatch.setattr(eval04.plt, "close", lambda fig=None: figures.append(fig))
+    eval04.write_dataset_figure("alpha", rank, structural, tmp_path, True)
+
+    ax = figures[0].axes[0]
+    names = [t.get_text() for t in ax.get_yticklabels()]
+    labels = {
+        names[round(t.get_position()[1])]: t.get_text()
+        for t in ax.texts if t.get_text() != "not scored"
+    }
+    assert labels == {
+        "Real": eval04.AGREEMENT_NONE, "Match": eval04.AGREEMENT_FULL,
+    }
+    reasoning = (tmp_path / f"{eval04.FIGURE_STEM_PREFIX}alpha.txt").read_text()
+    assert "genuine three-way disagreement" in reasoning
+
+
 # ---------------------------------------------------------------------------
 # 20.3 — the three denominators genuinely differ
 # ---------------------------------------------------------------------------
