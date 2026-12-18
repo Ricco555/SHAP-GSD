@@ -215,7 +215,8 @@ def measure(dataset: str, run: Path) -> dict:
         tf = ts.astype(np.float64)
         fsrc = flag_at(fs_all[s], in_train[s], tf, mode, w_ms)
         fdst = flag_at(fs_all[d], in_train[d], tf, mode, w_ms)
-        # parity against the production code path, flagged flows oversampled
+        # parity of flag_at against get_batch_states at each flow's own
+        # timestamp (not the evaluator's batch-max time), flagged flows oversampled
         pick = np.concatenate([
             rng.choice(ts.size, min(PARITY_SAMPLE, ts.size), replace=False),
             rng.choice(np.flatnonzero(fsrc | fdst), min(PARITY_SAMPLE, int((fsrc | fdst).sum())),
