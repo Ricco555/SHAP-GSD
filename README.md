@@ -1,6 +1,6 @@
 # SHAP-GSD
 
-**Version 2.2.22**
+**Version 2.2.23**
 
 **SHAP-GSD** (SHapley Additive exPlanations on Graph-Structured Data) is a
 temporally constrained Shapley explanation framework for GNN-based network
