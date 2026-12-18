@@ -24,6 +24,8 @@ datasets/
 # Exception: released seed-confirmation supplementary data (small, hand-curated)
 !/explore/evaluation/data/seed_confirmation/*.csv
 !/explore/evaluation/data/seed_confirmation/novelty_flip/*.csv
+# Exception: released endpoint-novelty firing-rate supplementary data
+!/explore/evaluation/data/novelty_firing_rate/*.csv
 
 # instructions and guides
 CLAUDE.md
