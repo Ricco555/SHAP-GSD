@@ -1,17 +1,20 @@
 # Endpoint-novelty firing rate, four NetFlow-v3 datasets
 
-Node-state dimension 1 is the endpoint-novelty flag. Its meaning depends on the
-run's `novelty_mode`:
+Node-state dimension 1 is the endpoint-novelty flag. Its rule depends on the
+run's `novelty_mode` setting, and the CSV names the rule as the companion
+evaluation article does (column `novelty_flag_rule`):
 
-- `recent_window` (NF-UNSW-NB15-v3, NF-BoT-IoT-v3): set when the endpoint's
-  first appearance lies within the 60 s before the query time.
-- `unseen_in_training` (NF-ToN-IoT-v3, NF-CSE-CIC-IDS2018-v3): set when the
-  endpoint never appears in the training split.
+- `first_seen_within_60s` (`novelty_mode: recent_window`; NF-UNSW-NB15-v3,
+  NF-BoT-IoT-v3): set when the endpoint's first appearance lies within the
+  60 s before the query time.
+- `not_seen_in_training_split` (`novelty_mode: unseen_in_training`;
+  NF-ToN-IoT-v3, NF-CSE-CIC-IDS2018-v3): set when the endpoint never appears
+  in the training split.
 
 This folder records how often the flag is set while the model trains, and how
 often it is set on validation and test flows.
 
-Produced by `scripts/novelty_firing_rate.py` at commit `ee8f8ab`, with:
+Produced by `scripts/novelty_firing_rate.py` (release v2.2.25), with:
 
 ```
 python scripts/novelty_firing_rate.py \
@@ -72,35 +75,41 @@ a seed endpoint carries the flag.
 
 ## Results
 
-| Dataset | Mode | Training batches with the flag on any input node | Longest run of batches without it | Test flows with a flagged endpoint |
+| Dataset | Flag rule | Training batches with the flag on any input node | Longest run of batches without it | Test flows with a flagged endpoint |
 |---|---|---|---|---|
-| NF-UNSW-NB15-v3 | `recent_window` | 5 of 1,481 (0.338%) | 1,013 | 0 of 424,040 |
-| NF-BoT-IoT-v3 | `recent_window` | 85 of 22,141 (0.384%) | 6,792 | 27 of 1,693,171 (0.0016%) |
-| NF-ToN-IoT-v3 | `unseen_in_training` | 0 of 33,458 | whole epoch | 259,285 of 2,570,412 (10.09%) |
-| NF-CSE-CIC-IDS2018-v3 | `unseen_in_training` | 0 of 42,316 (0 of 21,158 at batch size 1,024) | whole epoch | 292,577 of 1,948,705 (15.01%) |
+| NF-UNSW-NB15-v3 | `first_seen_within_60s` | 5 of 1,481 (0.338%) | 1,013 | 0 of 424,040 |
+| NF-BoT-IoT-v3 | `first_seen_within_60s` | 85 of 22,141 (0.384%) | 6,792 | 27 of 1,693,171 (0.0016%) |
+| NF-ToN-IoT-v3 | `not_seen_in_training_split` | 0 of 33,458 | whole epoch | 259,285 of 2,570,412 (10.09%) |
+| NF-CSE-CIC-IDS2018-v3 | `not_seen_in_training_split` | 0 of 42,316 (0 of 21,158 at batch size 1,024) | whole epoch | 292,577 of 1,948,705 (15.01%) |
 
 ## File
 
-`novelty_firing_rate.csv`: one row per run.
+`novelty_firing_rate.csv`: one row per run. Column names follow the
+companion evaluation article's supplementary file
+`phin_novelty_flag_firing_rate.csv`, which rounds the percentages and omits
+the run, method and parity columns. Releases up to v2.2.24 used older names,
+e.g. `novelty_mode`, `train_batches_flag_set` and `nodes_never_in_train`.
 
-- **Run:** `dataset`, `run`, `novelty_mode`, `window_seconds`, `batch_size`,
-  `fanouts`.
+- **Run:** `dataset`, `run`, `novelty_flag_rule`, `window_seconds`,
+  `batch_size`, `fan_out`.
 - **Training:**
   - `train_method`: `sampler_replay` or `by_construction_verified`.
   - `train_flows`: flows in the training split.
   - `train_seed_flows`: seed flows per epoch after oversampling.
   - `train_batches`: batches per epoch.
-  - `train_batches_flag_set`, `train_batches_flag_set_pct`: batches with the
-    flag set on at least one input node.
-  - `train_longest_run_without_flag`: the longest run of consecutive batches
-    with no flagged input node.
-  - `train_seed_flows_flag_set`, `train_seed_flows_flag_set_pct`: seed flows
-    with a flagged endpoint, at the batch's query time.
+  - `train_batches_with_flag_set`, `train_batches_with_flag_set_pct`: batches
+    with the flag set on at least one input node.
+  - `train_longest_run_of_batches_without_flag`: the longest run of
+    consecutive batches with no flagged input node.
+  - `train_seed_flows_with_flag_set`, `train_seed_flows_with_flag_set_pct`:
+    seed flows with a flagged endpoint, at the batch's query time.
 - **Validation and test** (`val_` / `test_` prefix):
   - `_flows`: flows in the split.
-  - `_flows_flag_set`, `_flows_flag_set_pct`: flows with at least one flagged
-    endpoint.
-  - `_endpoints_flag_set_pct`: flagged endpoints over all 2 × flows endpoints.
+  - `_flows_with_flag_set`, `_flows_with_flag_set_pct`: flows with at least
+    one flagged endpoint.
+  - `_endpoints_with_flag_set_pct`: flagged endpoints over all 2 × flows
+    endpoints.
   - `_parity_checked_flows`: flows cross-checked against
     `get_batch_states`.
-- **Nodes:** `nodes_total`, `nodes_in_train`, `nodes_never_in_train`.
+- **Addresses** (graph nodes): `addresses_total`, `addresses_in_training`,
+  `addresses_never_in_training`.

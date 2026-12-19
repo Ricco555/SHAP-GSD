@@ -72,7 +72,8 @@ def test_shape_and_header(frame: pd.DataFrame) -> None:
     assert all(s == sets["seed90"] for s in sets.values())
     assert frame[groups].notna().all().all()
     mapping = pd.read_csv(MAPPING)
-    unsw_groups = set(mapping.loc[mapping["dataset"] == "unsw_nb15", "shap_gsd_feature_group"])
+    unsw_groups = set(mapping.loc[mapping["dataset"] == "NF-UNSW-NB15-v3", "feature_group"])
+    assert unsw_groups
     assert unsw_groups <= set(groups)
 
 

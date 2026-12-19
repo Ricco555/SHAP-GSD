@@ -133,6 +133,28 @@ def split_node_ids(run: Path, split: str, id_map: dict[str, int]) -> tuple[np.nd
     return out[0], out[1], ts
 
 
+def flag_rule_name(mode: str, w_ms: float) -> str:
+    """Name the flag rule as the companion evaluation article does, from ``novelty_mode``.
+
+    Args:
+        mode: the run's ``novelty_mode`` (``recent_window`` or ``unseen_in_training``).
+        w_ms: the run's novelty window in milliseconds (used by ``recent_window``).
+
+    Returns:
+        ``first_seen_within_<W>s`` or ``not_seen_in_training_split``.
+
+    Raises:
+        ValueError: on an unknown mode or a window that is not a whole number of seconds.
+    """
+    if mode == NOVELTY_MODE_RECENT_WINDOW:
+        if w_ms % 1000:
+            raise ValueError(f"window {w_ms} ms is not a whole number of seconds")
+        return f"first_seen_within_{int(w_ms // 1000)}s"
+    if mode == NOVELTY_MODE_UNSEEN_IN_TRAINING:
+        return "not_seen_in_training_split"
+    raise ValueError(f"unknown novelty_mode {mode!r}")
+
+
 def measure(dataset: str, run: Path) -> dict:
     """All measurements for one run.
 
@@ -145,7 +167,9 @@ def measure(dataset: str, run: Path) -> dict:
         One output row.
     """
     logger.info(f"=== {dataset}: {run}")
-    nsm = NodeStateManager.load(run / "node_state_snapshots")
+    # No config is read: the run's own novelty mode is what is measured, so the
+    # caller makes no claim about it (the loader's documented None).
+    nsm = NodeStateManager.load(run / "node_state_snapshots", expected_novelty_mode=None)
     mode, w_ms = nsm.novelty_mode, float(nsm._W_ms)
     nsm._ensure_flat_index()
     fs_all = nsm._flat_index["first_seen_arr"]
@@ -198,14 +222,14 @@ def measure(dataset: str, run: Path) -> dict:
         seed_flag = np.zeros(bal.size, dtype=bool)
 
     row = dict(
-        dataset=dataset, run=run.name, novelty_mode=mode, window_seconds=w_ms / 1000.0,
-        batch_size=bs, fanouts=str(fanouts), train_method=method,
+        dataset=dataset, run=run.name, novelty_flag_rule=flag_rule_name(mode, w_ms),
+        window_seconds=w_ms / 1000.0, batch_size=bs, fan_out=str(fanouts), train_method=method,
         train_flows=int(tr_ts.size), train_seed_flows=int(bal.size), train_batches=n_batches,
-        train_batches_flag_set=int(fired.sum()),
-        train_batches_flag_set_pct=100.0 * fired.mean(),
-        train_longest_run_without_flag=longest_zero_run(fired),
-        train_seed_flows_flag_set=int(seed_flag.sum()),
-        train_seed_flows_flag_set_pct=100.0 * seed_flag.mean(),
+        train_batches_with_flag_set=int(fired.sum()),
+        train_batches_with_flag_set_pct=100.0 * fired.mean(),
+        train_longest_run_of_batches_without_flag=longest_zero_run(fired),
+        train_seed_flows_with_flag_set=int(seed_flag.sum()),
+        train_seed_flows_with_flag_set_pct=100.0 * seed_flag.mean(),
     )
 
     # ---------------- validation / test
@@ -228,18 +252,19 @@ def measure(dataset: str, run: Path) -> dict:
         any_flag = fsrc | fdst
         row.update({
             f"{split}_flows": int(ts.size),
-            f"{split}_flows_flag_set": int(any_flag.sum()),
-            f"{split}_flows_flag_set_pct": 100.0 * any_flag.mean(),
-            f"{split}_endpoints_flag_set_pct": 100.0 * (fsrc.sum() + fdst.sum()) / (2 * ts.size),
+            f"{split}_flows_with_flag_set": int(any_flag.sum()),
+            f"{split}_flows_with_flag_set_pct": 100.0 * any_flag.mean(),
+            f"{split}_endpoints_with_flag_set_pct": 100.0 * (fsrc.sum() + fdst.sum()) / (2 * ts.size),
             f"{split}_parity_checked_flows": int(pick.size),
         })
     seen = fs_all >= 0
-    row.update(nodes_total=int(seen.sum()), nodes_in_train=int(in_train.sum()),
-               nodes_never_in_train=int((seen & ~in_train).sum()))
-    logger.info(f"  train: {row['train_batches_flag_set']}/{n_batches} batches "
-                f"({row['train_batches_flag_set_pct']:.3f}%), longest run without "
-                f"{row['train_longest_run_without_flag']}; test flows flagged "
-                f"{row['test_flows_flag_set']}/{row['test_flows']} ({row['test_flows_flag_set_pct']:.4f}%)")
+    row.update(addresses_total=int(seen.sum()), addresses_in_training=int(in_train.sum()),
+               addresses_never_in_training=int((seen & ~in_train).sum()))
+    logger.info(f"  train: {row['train_batches_with_flag_set']}/{n_batches} batches "
+                f"({row['train_batches_with_flag_set_pct']:.3f}%), longest run without "
+                f"{row['train_longest_run_of_batches_without_flag']}; test flows flagged "
+                f"{row['test_flows_with_flag_set']}/{row['test_flows']} "
+                f"({row['test_flows_with_flag_set_pct']:.4f}%)")
     return row
 
 

@@ -60,6 +60,7 @@ Restated here rather than relied on by reference (specs/48 §1.1 pt 4).
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import logging
 import sys
@@ -143,8 +144,40 @@ FAN_THRESHOLD = 3.0
 #: ``--persistent-frac``.
 PERSISTENT_FRAC = 0.5
 
-#: Accepted values of the mapping table's ``mapper_confidence`` column.
+#: Accepted values of the mapping table's ``confidence`` column.
 VALID_CONFIDENCES: frozenset[str] = frozenset({"high", "medium", "low"})
+
+#: Released (article) dataset names, keyed by this package's run labels, read
+#: from a git-tracked data file so no dataset name is hardcoded here. The gate
+#: report and the two mapping CSVs use the released names; a label without an
+#: entry (e.g. a test fixture) is written unchanged.
+DATASET_RELEASE_NAMES_CSV = MAPPING_DATA_DIR / "dataset_release_names.csv"
+
+
+@functools.lru_cache(maxsize=None)
+def dataset_release_names() -> dict[str, str]:
+    """Return ``{run label: released dataset name}`` from the data file.
+
+    Returns:
+        The mapping; empty when the file is absent.
+
+    Raises:
+        ValueError: When a label or a released name appears twice.
+    """
+    if not DATASET_RELEASE_NAMES_CSV.is_file():
+        log.warning("no dataset release-name table at %s; dataset labels are "
+                    "written unchanged", DATASET_RELEASE_NAMES_CSV)
+        return {}
+    frame = pd.read_csv(DATASET_RELEASE_NAMES_CSV, dtype=str)
+    if frame["dataset_label"].duplicated().any() or frame["release_name"].duplicated().any():
+        raise ValueError(f"{DATASET_RELEASE_NAMES_CSV} repeats a label or a name")
+    return dict(zip(frame["dataset_label"], frame["release_name"]))
+
+
+def dataset_labels_by_release_name() -> dict[str, str]:
+    """Return ``{released dataset name: run label}``, the inverse of the table."""
+    return {v: k for k, v in dataset_release_names().items()}
+
 
 #: Topology vocabulary shared by all three legs of the comparison.
 TOPOLOGY_FAN_OUT = "fan_out"
@@ -231,6 +264,12 @@ def load_per_class_summary(path: Path) -> pd.DataFrame | None:
     return pd.read_csv(path)
 
 
+def _to_run_labels(datasets: pd.Series) -> pd.Series:
+    """Translate released dataset names to run labels, keeping other values."""
+    labels = dataset_labels_by_release_name()
+    return datasets.astype(str).map(lambda v: labels.get(v, v))
+
+
 def load_mapping_csv(path: Path, observed_groups: dict[str, set[str]]) -> pd.DataFrame | None:
     """Load and validate the owner-authored feature-expectation mapping.
 
@@ -245,10 +284,13 @@ def load_mapping_csv(path: Path, observed_groups: dict[str, set[str]]) -> pd.Dat
         state — the mapping is a manual deliverable).
 
     Raises:
-        ValueError: When a required column is missing, a ``mapper_confidence``
-            value is not one of high/medium/low, or a
-            ``shap_gsd_feature_group`` is absent from that dataset's observed
-            feature groups.
+        ValueError: When a required column is missing, a ``confidence``
+            value is not one of high/medium/low, or a ``feature_group`` is
+            absent from that dataset's observed feature groups.
+
+    The ``dataset`` column carries the released dataset names (see
+    :data:`DATASET_RELEASE_NAMES_CSV`); they are translated to this package's
+    run labels on load, and any other value is kept as it is.
     """
     if not path.is_file():
         log.warning(
@@ -261,8 +303,8 @@ def load_mapping_csv(path: Path, observed_groups: dict[str, set[str]]) -> pd.Dat
         return None
     frame = pd.read_csv(path)
     required = {
-        "dataset", "class_name", "shap_gsd_feature_group",
-        "expected_rank_or_direction", "source_citation", "mapper_confidence",
+        "dataset", "class_name", "feature_group",
+        "expected_tier", "source_citation", "confidence",
     }
     missing = sorted(required - set(frame.columns))
     if missing:
@@ -270,13 +312,14 @@ def load_mapping_csv(path: Path, observed_groups: dict[str, set[str]]) -> pd.Dat
             f"mapping CSV {path} is missing required column(s) {missing}; "
             f"expected at least {sorted(required)}"
         )
+    frame["dataset"] = _to_run_labels(frame["dataset"])
     bad_conf = sorted(
-        set(frame["mapper_confidence"].astype(str).str.strip().str.lower())
+        set(frame["confidence"].astype(str).str.strip().str.lower())
         - VALID_CONFIDENCES
     )
     if bad_conf:
         raise ValueError(
-            f"mapping CSV {path} carries mapper_confidence value(s) {bad_conf}; "
+            f"mapping CSV {path} carries confidence value(s) {bad_conf}; "
             f"expected one of {sorted(VALID_CONFIDENCES)}"
         )
     for dataset_label, group in frame.groupby("dataset"):
@@ -286,14 +329,14 @@ def load_mapping_csv(path: Path, observed_groups: dict[str, set[str]]) -> pd.Dat
                 "mapping CSV names dataset %r, which matches none of the "
                 "dataset labels this run produced (%s), so ALL %d of its "
                 "mapping rows are dropped UNVALIDATED and NO class of that "
-                "dataset will be scored. The `dataset` column must carry the "
-                "display label the eval scripts wrote (the --label value, or "
-                "the resolved dataset key under --all-datasets), not a "
-                "paper-facing name chosen independently.",
+                "dataset will be scored. The `dataset` column must carry a "
+                "released dataset name (see dataset_release_names.csv) or the display "
+                "label the eval scripts wrote (the --label value, or the "
+                "resolved dataset key under --all-datasets).",
                 dataset_label, sorted(observed_groups), len(group),
             )
             continue
-        unknown = sorted(set(group["shap_gsd_feature_group"].astype(str)) - known)
+        unknown = sorted(set(group["feature_group"].astype(str)) - known)
         if unknown:
             raise ValueError(
                 f"mapping CSV {path} names feature group(s) {unknown} for "
@@ -309,7 +352,7 @@ def _expected_rank_vector(
 ) -> tuple[np.ndarray, int, str]:
     """Build the literature-expected rank vector aligned to ``ranking``.
 
-    A group named by the mapping takes its ``expected_rank_or_direction`` when
+    A group named by the mapping takes its ``expected_tier`` when
     that value parses as a number, and otherwise its 1-based position among
     that class's mapping rows. Every group the mapping does not name is placed
     at rank ``len(ranking) + 1`` — the same "outside the expected profile"
@@ -328,8 +371,8 @@ def _expected_rank_vector(
     note = ""
     non_numeric = 0
     for position, (_, row) in enumerate(mapping_rows.iterrows(), start=1):
-        group = str(row["shap_gsd_feature_group"])
-        raw = row["expected_rank_or_direction"]
+        group = str(row["feature_group"])
+        raw = row["expected_tier"]
         try:
             rank = float(raw)
         except (TypeError, ValueError):
@@ -339,7 +382,7 @@ def _expected_rank_vector(
             expected[group] = rank
     if non_numeric:
         note = (
-            f"{non_numeric} expected_rank_or_direction value(s) were not "
+            f"{non_numeric} expected_tier value(s) were not "
             f"numeric and were ranked by their row order in the mapping table"
         )
     return (
@@ -371,7 +414,7 @@ def compute_rank_correlation(
             & (per_class["class_name"] == class_name)
         ]
         confidence = "|".join(
-            sorted(set(group["mapper_confidence"].astype(str).str.lower()))
+            sorted(set(group["confidence"].astype(str).str.lower()))
         )
         if match.empty:
             rows.append({
@@ -712,7 +755,9 @@ def load_structural_expectations(path: Path) -> dict[tuple[str, str], str]:
 
     Args:
         path: Path to ``proxy_gt_structural_expectation_mapping.csv`` with
-            columns ``dataset, class_name, literature_expected_topology``.
+            columns ``dataset, class_name, literature_topology``. Released
+            dataset names are translated to run labels, as for the feature
+            mapping.
 
     Returns:
         ``{(dataset, class_name): topology}``; empty when the file is absent.
@@ -725,15 +770,16 @@ def load_structural_expectations(path: Path) -> dict[tuple[str, str], str]:
         )
         return {}
     frame = pd.read_csv(path)
-    required = {"dataset", "class_name", "literature_expected_topology"}
+    required = {"dataset", "class_name", "literature_topology"}
     missing = sorted(required - set(frame.columns))
     if missing:
         raise ValueError(
             f"structural-expectation CSV {path} is missing column(s) {missing}"
         )
+    frame["dataset"] = _to_run_labels(frame["dataset"])
     return {
         (str(row["dataset"]), str(row["class_name"])):
-            str(row["literature_expected_topology"])
+            str(row["literature_topology"])
         for _, row in frame.iterrows()
     }
 
@@ -1005,6 +1051,51 @@ explained flows of its own.
 # ---------------------------------------------------------------------------
 
 
+def release_dataset_name(label: str) -> str:
+    """Return the released dataset name for a run label (unchanged if unmapped).
+
+    Args:
+        label: A dataset run label, as the eval scripts write it.
+
+    Returns:
+        The released name from :data:`DATASET_RELEASE_NAMES_CSV`, or ``label``.
+    """
+    return dataset_release_names().get(label, label)
+
+
+def count_misclassified_explained(run: DatasetRun, class_name: str) -> tuple[int, int]:
+    """Count a class's explained flows whose prediction differs from the true label.
+
+    Args:
+        run: The resolved dataset run.
+        class_name: Class directory name, as in ``label_map.json``.
+
+    Returns:
+        ``(n_misclassified, n_explained)`` over the class's explanation records.
+    """
+    from explore.evaluation.eval05_per_class_explanations import iter_class_records
+
+    records = iter_class_records(run, class_name)
+    n_mis = sum(
+        int(rec["true_label"]) != int(rec["predicted_label"]) for rec in records
+    )
+    return n_mis, len(records)
+
+
+def _misclassified_sentence(n_mis: int, n_flows: int) -> str:
+    """State the counted misclassified share of a class's explained flows."""
+    if n_mis == n_flows:
+        return f"All {n_flows} explained flows are misclassified."
+    if n_mis == 0:
+        return f"None of its {n_flows} explained flows is misclassified."
+    return f"Of its {n_flows} explained flows, {n_mis} are misclassified."
+
+
+def _corrected_p_text(p: float) -> str:
+    """Format a corrected p-value to three decimals (``< 0.001`` below that)."""
+    return "< 0.001" if p < 0.0005 else f"= {p:.3f}"
+
+
 def write_source3_cells(
     rank_frame: pd.DataFrame,
     structural_frame: pd.DataFrame,
@@ -1063,6 +1154,7 @@ def write_source3_cells(
         for _, r in rank_frame.iterrows()
     } if not rank_frame.empty else {}
     recall_lookup: dict[tuple[str, str], float] = {}
+    run_by_label = {run.label: run for run in runs}
     for run in runs:
         metrics = load_eval_metrics(run)
         for class_name, class_metrics in metrics.per_class.items():
@@ -1072,28 +1164,35 @@ def write_source3_cells(
 
     for _, row in structural_frame.iterrows():
         key = (str(row["dataset"]), str(row["class_name"]))
+        shown = release_dataset_name(key[0])
         recall = recall_lookup.get(key)
         n_flows = int(row["n_flows_aggregated"])
         if n_flows == 0:
             cell = ZERO_SUPPORT_CELL
-            lines.append(f"| {row['dataset']} | {row['class_name']} | {cell} |")
+            lines.append(f"| {shown} | {row['class_name']} | {cell} |")
             continue
         if recall is not None and recall < SOURCE3_RECALL_THRESHOLD:
+            n_mis, n_records = count_misclassified_explained(
+                run_by_label[key[0]], key[1],
+            )
+            if n_records != n_flows:
+                raise ValueError(
+                    f"{key[0]}/{key[1]}: {n_records} explanation records but "
+                    f"n_flows_aggregated = {n_flows}"
+                )
             cell = (
                 f"No consistency claim made: test recall for this class is "
                 f"{recall:.3f}, below the {SOURCE3_RECALL_THRESHOLD} "
-                "detection threshold. Roughly "
-                f"{(1 - recall) * 100:.0f}% of its {n_flows} explained flows are "
-                "attributions of a misclassified instance."
+                f"detection threshold. {_misclassified_sentence(n_mis, n_flows)}"
             )
-            lines.append(f"| {row['dataset']} | {row['class_name']} | {cell} |")
+            lines.append(f"| {shown} | {row['class_name']} | {cell} |")
             continue
         rank_row = rho_lookup.get(key)
         if rank_row is not None and np.isfinite(float(rank_row["spearman_rho_vs_expected"])):
             rho_text = (
                 f"rank correlation vs. expected feature profile "
                 f"rho = {float(rank_row['spearman_rho_vs_expected']):.3f} "
-                f"(corrected p = {float(rank_row['p_corrected']):.3g}, mapping "
+                f"(corrected p {_corrected_p_text(float(rank_row['p_corrected']))}, mapping "
                 f"confidence {rank_row['mapping_confidence']})"
             )
         else:
@@ -1105,18 +1204,19 @@ def write_source3_cells(
             )
         elif row["three_way_agreement"] == AGREEMENT_SHAP_STAGE0:
             interpretation = (
-                "SHAP-GSD agrees with the capture's own measured topology "
-                "while both diverge from the literature expectation."
+                "SHAP-GSD agrees with the Stage-0 topology measured on the "
+                "capture while both diverge from the literature expectation."
             )
         elif row["three_way_agreement"] == AGREEMENT_SHAP_LIT:
             interpretation = (
                 "SHAP-GSD agrees with the literature expectation "
-                "while both diverge from the capture's own measured topology."
+                "while both diverge from the Stage-0 topology measured on the "
+                "capture."
             )
         elif row["three_way_agreement"] == AGREEMENT_STAGE0_LIT:
             interpretation = (
-                "The literature expectation and the capture's own measured "
-                "topology agree while SHAP-GSD diverges from both."
+                "The literature expectation and the Stage-0 topology measured "
+                "on the capture agree while SHAP-GSD diverges from both."
             )
         elif row["three_way_agreement"] == AGREEMENT_STAGE0_INDETERMINATE:
             interpretation = (
@@ -1145,7 +1245,7 @@ def write_source3_cells(
             f"Stage-0 `{row['stage0_measured_topology']}` "
             f"(`{row['three_way_agreement']}`). {interpretation}"
         )
-        lines.append(f"| {row['dataset']} | {row['class_name']} | {cell} |")
+        lines.append(f"| {shown} | {row['class_name']} | {cell} |")
     lines.append("")
     path.write_text("\n".join(lines))
     log.info("wrote %s", path)
