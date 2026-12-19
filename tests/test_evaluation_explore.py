@@ -564,6 +564,10 @@ def test_source3_cells_zero_support_precedes_recall_gate(tmp_path, monkeypatch):
     monkeypatch.setattr(
         eval04, "load_eval_metrics", lambda run: SimpleNamespace(per_class=per_class),
     )
+    counted = {"Weak": (103, 137)}
+    monkeypatch.setattr(
+        eval04, "count_misclassified_explained", lambda run, cls: counted[cls],
+    )
     base = {
         "dataset": "toy",
         "shap_subgraph_topology": eval04.TOPOLOGY_FAN_OUT,
@@ -587,11 +591,13 @@ def test_source3_cells_zero_support_precedes_recall_gate(tmp_path, monkeypatch):
     }
     assert eval04.ZERO_SUPPORT_CELL in rows["Absent"]
     assert "test recall for this class is" not in rows["Absent"]
-    assert "explained flows are attributions" not in rows["Absent"]
+    assert "misclassified" not in rows["Absent"]
     assert "test recall for this class is 0.250" in rows["Weak"]
-    assert "of its 137 explained flows" in rows["Weak"]
     assert "200" not in rows["Weak"]
-    assert rows["Weak"].rstrip(" |").endswith("are attributions of a misclassified instance.")
+    assert rows["Weak"].rstrip(" |").endswith(
+        "Of its 137 explained flows, 103 are misclassified."
+    )
+    assert "Roughly" not in rows["Weak"]
     assert "No consistency claim made" not in rows["Strong"]
     text = out.read_text(encoding="utf-8")
     assert not re.search(r"Section [IVX]|§|manuscript", text)
@@ -613,14 +619,14 @@ def test_source3_cells_sentence_matches_every_verdict(tmp_path, monkeypatch):
         "Full": (fan_out, fan_out, fan_out,
                  "the literature expectation and the Stage-0 measurement all agree."),
         "ShapStage0": (other, fan_in, other,
-                       "SHAP-GSD agrees with the capture's own measured topology "
-                       "while both diverge from the literature expectation."),
+                       "SHAP-GSD agrees with the Stage-0 topology measured on the "
+                       "capture while both diverge from the literature expectation."),
         "ShapLit": (fan_out, fan_out, other,
                     "SHAP-GSD agrees with the literature expectation while both "
-                    "diverge from the capture's own measured topology."),
+                    "diverge from the Stage-0 topology measured on the capture."),
         "Stage0Lit": (other, fan_in, fan_in,
-                      "The literature expectation and the capture's own measured "
-                      "topology agree while SHAP-GSD diverges from both."),
+                      "The literature expectation and the Stage-0 topology measured "
+                      "on the capture agree while SHAP-GSD diverges from both."),
         "None": (fan_out, fan_in, other, "The three legs disagree;"),
         "Stage0Indet": (fan_out, fan_out, eval04.TOPOLOGY_INDETERMINATE,
                         "The Stage-0 measurement cannot discriminate this class"),
@@ -653,6 +659,7 @@ def test_source3_cells_sentence_matches_every_verdict(tmp_path, monkeypatch):
     }
     for name, (*_, sentence) in cases.items():
         assert sentence in rows[name], name
+        assert "own measured" not in rows[name], name
         if name != "None":
             assert "The three legs disagree" not in rows[name], name
 
@@ -660,6 +667,71 @@ def test_source3_cells_sentence_matches_every_verdict(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="unknown three_way_agreement"):
         eval04.write_source3_cells(
             pd.DataFrame(), bad, [SimpleNamespace(label="toy")], tmp_path / "x.md",
+        )
+
+
+def test_source3_cells_counted_misclassified_share_names_and_p(tmp_path, monkeypatch):
+    """Low-recall cells state the counted misclassified flows, not a recall estimate.
+
+    Also: released dataset names in the dataset column, corrected p to three
+    decimals, and a loud failure when the explanation records and
+    n_flows_aggregated disagree.
+    """
+    from types import SimpleNamespace
+
+    per_class = {"AllWrong": {"recall": 0.0}, "Some": {"recall": 0.165},
+                 "NoneWrong": {"recall": 0.3}, "Scored": {"recall": 0.9}}
+    monkeypatch.setattr(
+        eval04, "load_eval_metrics", lambda run: SimpleNamespace(per_class=per_class),
+    )
+    counted = {"AllWrong": (200, 200), "Some": (164, 200), "NoneWrong": (0, 50)}
+    monkeypatch.setattr(
+        eval04, "count_misclassified_explained", lambda run, cls: counted[cls],
+    )
+    base = {
+        "dataset": "unsw_nb15",
+        "shap_subgraph_topology": eval04.TOPOLOGY_FAN_OUT,
+        "literature_expected_topology": eval04.TOPOLOGY_FAN_OUT,
+        "stage0_measured_topology": eval04.TOPOLOGY_OTHER,
+        "three_way_agreement": eval04.AGREEMENT_SHAP_LIT,
+    }
+    structural = pd.DataFrame([
+        {**base, "class_name": "AllWrong", "n_flows_aggregated": 200},
+        {**base, "class_name": "Some", "n_flows_aggregated": 200},
+        {**base, "class_name": "NoneWrong", "n_flows_aggregated": 50},
+        {**base, "class_name": "Scored", "n_flows_aggregated": 200},
+    ])
+    rank = pd.DataFrame([{
+        "dataset": "unsw_nb15", "class_name": "Scored",
+        "spearman_rho_vs_expected": 0.31980985, "p_corrected": 0.0712038,
+        "mapping_confidence": "high",
+    }])
+    out = tmp_path / "source3.md"
+    eval04.write_source3_cells(
+        rank, structural, [SimpleNamespace(label="unsw_nb15")], out,
+    )
+    rows = {
+        line.split("|")[2].strip(): line
+        for line in out.read_text(encoding="utf-8").splitlines()
+        if line.startswith("| NF-UNSW-NB15-v3 |")
+    }
+    assert set(rows) == {"AllWrong", "Some", "NoneWrong", "Scored"}
+    assert "| unsw_nb15 |" not in out.read_text(encoding="utf-8")
+    assert rows["AllWrong"].rstrip(" |").endswith("All 200 explained flows are misclassified.")
+    assert rows["Some"].rstrip(" |").endswith(
+        "Of its 200 explained flows, 164 are misclassified."
+    )
+    assert "84%" not in rows["Some"]
+    assert rows["NoneWrong"].rstrip(" |").endswith(
+        "None of its 50 explained flows is misclassified."
+    )
+    assert "rho = 0.320 (corrected p = 0.071, mapping confidence high)" in rows["Scored"]
+    assert eval04._corrected_p_text(0.0004) == "< 0.001"
+
+    counted["Some"] = (164, 199)
+    with pytest.raises(ValueError, match="199 explanation records"):
+        eval04.write_source3_cells(
+            rank, structural, [SimpleNamespace(label="unsw_nb15")], tmp_path / "y.md",
         )
 
 
@@ -1174,7 +1246,7 @@ def test_missing_structural_expectations_csv_reports_not_supplied(tmp_path, capl
     supplied = out_dir / eval04.STRUCTURAL_EXPECTATION_CSV_NAME
     pd.DataFrame([
         {"dataset": run.label, "class_name": "Probe",
-         "literature_expected_topology": eval04.TOPOLOGY_FAN_OUT},
+         "literature_topology": eval04.TOPOLOGY_FAN_OUT},
     ]).to_csv(supplied, index=False)
     loaded = eval04.load_structural_expectations(supplied)
     assert loaded[(run.label, "Probe")] == eval04.TOPOLOGY_FAN_OUT
@@ -1188,13 +1260,13 @@ def test_mapping_csv_unknown_feature_group_raises(tmp_path):
     mapping = tmp_path / eval04.MAPPING_CSV_NAME
     pd.DataFrame([
         {"dataset": "alpha", "class_name": "Probe",
-         "shap_gsd_feature_group": "G1",
-         "expected_rank_or_direction": 1, "source_citation": "cite",
-         "mapper_confidence": "high"},
+         "feature_group": "G1",
+         "expected_tier": 1, "source_citation": "cite",
+         "confidence": "high"},
         {"dataset": "alpha", "class_name": "Probe",
-         "shap_gsd_feature_group": "TYPO_GROUP",
-         "expected_rank_or_direction": 2, "source_citation": "cite",
-         "mapper_confidence": "high"},
+         "feature_group": "TYPO_GROUP",
+         "expected_tier": 2, "source_citation": "cite",
+         "confidence": "high"},
     ]).to_csv(mapping, index=False)
     observed = {"alpha": set(_GROUPS)}
 
@@ -1207,9 +1279,9 @@ def test_mapping_csv_unknown_feature_group_raises(tmp_path):
     good = tmp_path / "good_mapping.csv"
     pd.DataFrame([
         {"dataset": "alpha", "class_name": "Probe",
-         "shap_gsd_feature_group": group,
-         "expected_rank_or_direction": rank, "source_citation": "cite",
-         "mapper_confidence": "high"}
+         "feature_group": group,
+         "expected_tier": rank, "source_citation": "cite",
+         "confidence": "high"}
         for rank, group in enumerate(_GROUPS, start=1)
     ]).to_csv(good, index=False)
     assert eval04.load_mapping_csv(good, observed) is not None
@@ -1217,18 +1289,82 @@ def test_mapping_csv_unknown_feature_group_raises(tmp_path):
     # An out-of-vocabulary confidence is a hard error too.
     bad_conf = tmp_path / "bad_conf.csv"
     frame = pd.read_csv(good)
-    frame.loc[0, "mapper_confidence"] = "very_high"
+    frame.loc[0, "confidence"] = "very_high"
     frame.to_csv(bad_conf, index=False)
-    with pytest.raises(ValueError, match="mapper_confidence"):
+    with pytest.raises(ValueError, match="confidence value"):
         eval04.load_mapping_csv(bad_conf, observed)
+
+    # The pre-v2.2.25 column names are no longer accepted.
+    old_names = tmp_path / "old_names.csv"
+    pd.read_csv(good).rename(columns={
+        "feature_group": "shap_gsd_feature_group",
+        "expected_tier": "expected_rank_or_direction",
+        "confidence": "mapper_confidence",
+    }).to_csv(old_names, index=False)
+    with pytest.raises(ValueError, match="missing required column"):
+        eval04.load_mapping_csv(old_names, observed)
+
+
+def test_mapping_released_dataset_names_load_as_run_labels(tmp_path):
+    """The mapping CSVs carry NF-*-v3 names; both loaders key on run labels."""
+    feature = tmp_path / "feature.csv"
+    pd.DataFrame([
+        {"dataset": "NF-UNSW-NB15-v3", "class_name": "Probe", "feature_group": "G1",
+         "expected_tier": 1, "source_citation": "Key2020", "confidence": "high",
+         "partial_literature_support": 0},
+        {"dataset": "alpha", "class_name": "Probe", "feature_group": "G2",
+         "expected_tier": 2, "source_citation": "Key2020", "confidence": "low",
+         "partial_literature_support": 1},
+    ]).to_csv(feature, index=False)
+    frame = eval04.load_mapping_csv(
+        feature, {"unsw_nb15": set(_GROUPS), "alpha": set(_GROUPS)},
+    )
+    assert list(frame["dataset"]) == ["unsw_nb15", "alpha"]
+
+    structural = tmp_path / "structural.csv"
+    pd.DataFrame([
+        {"dataset": "NF-CSE-CIC-IDS2018-v3", "class_name": "Bot",
+         "literature_topology": eval04.TOPOLOGY_FAN_IN},
+    ]).to_csv(structural, index=False)
+    assert eval04.load_structural_expectations(structural) == {
+        ("cicids2018", "Bot"): eval04.TOPOLOGY_FAN_IN,
+    }
+    assert set(eval04.dataset_labels_by_release_name()) == {
+        "NF-UNSW-NB15-v3", "NF-BoT-IoT-v3", "NF-ToN-IoT-v3", "NF-CSE-CIC-IDS2018-v3",
+    }
+    assert eval04.release_dataset_name("ton_iot") == "NF-ToN-IoT-v3"
+    assert eval04.release_dataset_name("alpha") == "alpha"
+
+
+def test_shipped_mapping_files_use_the_released_schema():
+    """The two frozen mapping CSVs are in their released form (v2.2.25)."""
+    data = REPO_ROOT / "explore" / "evaluation" / "data"
+    feature = pd.read_csv(data / eval04.MAPPING_CSV_NAME, dtype=str)
+    structural = pd.read_csv(data / eval04.STRUCTURAL_EXPECTATION_CSV_NAME, dtype=str)
+    assert list(feature.columns) == [
+        "dataset", "class_name", "feature_group", "expected_tier",
+        "source_citation", "confidence", "partial_literature_support",
+    ]
+    assert list(structural.columns) == [
+        "dataset", "class_name", "literature_topology", "source_citation",
+        "confidence", "partial_literature_support",
+    ]
+    for frame in (feature, structural):
+        assert set(frame["dataset"]) <= set(eval04.dataset_labels_by_release_name())
+        assert set(frame["partial_literature_support"]) <= {"0", "1"}
+        text = frame.to_csv(index=False)
+        assert not re.search(r"(?i)source2|research_plan|eval0|doc\b|sec\.", text)
+    assert set(feature["expected_tier"]) <= {"1", "2", "3"}
+    assert (feature["partial_literature_support"] == "1").sum() == 33
+    assert (structural["partial_literature_support"] == "1").sum() == 4
 
 
 def _probe_mapping_frame(label: str, ordered_groups: list[str]) -> pd.DataFrame:
     """A valid mapping table for class ``Probe``, ranking ``ordered_groups`` 1..n."""
     return pd.DataFrame([
         {"dataset": label, "class_name": "Probe",
-         "shap_gsd_feature_group": group, "expected_rank_or_direction": rank,
-         "source_citation": "cite", "mapper_confidence": "high"}
+         "feature_group": group, "expected_tier": rank,
+         "source_citation": "cite", "confidence": "high"}
         for rank, group in enumerate(ordered_groups, start=1)
     ])
 
@@ -1289,8 +1425,8 @@ def test_rank_correlation_scores_a_present_mapping(tmp_path):
     ghost = tmp_path / "ghost_mapping.csv"
     pd.DataFrame([
         {"dataset": run.label, "class_name": "Ghost",
-         "shap_gsd_feature_group": "G1", "expected_rank_or_direction": 1,
-         "source_citation": "cite", "mapper_confidence": "low"},
+         "feature_group": "G1", "expected_tier": 1,
+         "source_citation": "cite", "confidence": "low"},
     ]).to_csv(ghost, index=False)
     ghost_frame = eval04.compute_rank_correlation(
         per_class, eval04.load_mapping_csv(ghost, observed),

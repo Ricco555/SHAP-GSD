@@ -138,6 +138,38 @@ never recomputes a number.
   both as explicit "not available" stubs so their absence is visible in the
   deliverable.
 
+## The released proxy-GT mapping files (v2.2.25)
+
+`explore/evaluation/data/proxy_gt_feature_expectation_mapping.csv` and
+`proxy_gt_structural_expectation_mapping.csv` hold the proxy ground truth frozen
+at v2.2.22. Since v2.2.25 they are in the form released with the evaluation
+article. Only names changed; no expectation, tier, topology, confidence grade,
+citation key or ATT&CK ID did. `scripts/rename_mapping_terms.py` produces
+them from the v2.2.24 files and checks this row by row. The released dataset
+names come from `data/dataset_release_names.csv`, which `eval04` also reads.
+
+- Columns: `dataset` (`NF-UNSW-NB15-v3`, `NF-BoT-IoT-v3`, `NF-ToN-IoT-v3`,
+  `NF-CSE-CIC-IDS2018-v3`), `class_name`, then `feature_group` and
+  `expected_tier` (1 to 3) in the feature file or `literature_topology` in the
+  structural file, then `source_citation`, `confidence` and
+  `partial_literature_support`. Up to v2.2.24 these were `shap_gsd_feature_group`,
+  `expected_rank_or_direction`, `literature_expected_topology` and
+  `mapper_confidence`, with dataset slugs (`unsw_nb15`, ...). `eval04` reads the
+  released names and maps them back to its run labels.
+- `source_citation` lists the cell's ATT&CK IDs and citation keys, in order of
+  first appearance: `ATT&CK <id>, <id>; <Key>; <Key>`.
+- The former `notes` column is removed.
+- `partial_literature_support` is `1` when the cited sources describe the attack
+  family but not the class as the capture implements it, or give no flow-level
+  signature for the class, so that the expectation rests on the dataset
+  documentation alone; `0` otherwise. It is set on every row of NF-UNSW-NB15-v3
+  Backdoor, NF-ToN-IoT-v3 password, ransomware and mitm, and
+  NF-CSE-CIC-IDS2018-v3 Bot and SQL_Injection in the feature file (33 rows), and
+  of NF-UNSW-NB15-v3 Backdoor, NF-ToN-IoT-v3 Backdoor and injection, and
+  NF-CSE-CIC-IDS2018-v3 SQL_Injection in the structural file (4 rows). The
+  classification was made from the notes written before any scoring (the
+  v2.2.22 freeze), so it adds no judgment made after scoring.
+
 ## Two terms that must never be conflated
 
 **φ_T fidelity** (a SHAP-GSD coalition space — mask a flow's temporal neighbours)
