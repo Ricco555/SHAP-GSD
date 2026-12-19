@@ -167,7 +167,9 @@ def measure(dataset: str, run: Path) -> dict:
         One output row.
     """
     logger.info(f"=== {dataset}: {run}")
-    nsm = NodeStateManager.load(run / "node_state_snapshots")
+    # No config is read: the run's own novelty mode is what is measured, so the
+    # caller makes no claim about it (the loader's documented None).
+    nsm = NodeStateManager.load(run / "node_state_snapshots", expected_novelty_mode=None)
     mode, w_ms = nsm.novelty_mode, float(nsm._W_ms)
     nsm._ensure_flat_index()
     fs_all = nsm._flat_index["first_seen_arr"]
